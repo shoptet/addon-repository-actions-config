@@ -1,0 +1,63 @@
+{
+  "$comment": "Curated list of third-party libraries whose published bundle files the gate recognises by content (CZ3TDR1-988). `files` are regular expressions over the file's path inside the npm package; every published version is hashed. Regenerate third-party/hashes.json with `yarn update-third-party-hashes` and review the diff like code. Add a library only when partner repos actually vendor it.",
+  "libraries": [
+    {
+      "npm": "jquery",
+      "files": ["^/dist/jquery(\\.slim)?(\\.min)?\\.js$"]
+    },
+    {
+      "npm": "jquery-ui",
+      "files": [
+        "^/dist/jquery-ui(\\.min)?\\.(js|css)$",
+        "^/dist/themes/[^/]+/jquery-ui(\\.min)?\\.css$"
+      ]
+    },
+    {
+      "npm": "jquery-ui-dist",
+      "files": ["^/jquery-ui(\\.structure|\\.theme)?(\\.min)?\\.(js|css)$"]
+    },
+    {
+      "npm": "slick-carousel",
+      "files": ["^/slick/slick(-theme)?(\\.min)?\\.(js|css)$"]
+    },
+    {
+      "npm": "@fancyapps/fancybox",
+      "files": ["^/dist/jquery\\.fancybox(\\.min)?\\.(js|css)$"]
+    },
+    {
+      "npm": "@fancyapps/ui",
+      "files": [
+        "^/dist/(fancybox/)?fancybox(\\.umd)?\\.(js|css)$",
+        "^/dist/(carousel/)?carousel(\\.umd)?\\.(js|css)$",
+        "^/dist/index\\.umd\\.js$"
+      ]
+    },
+    {
+      "npm": "embla-carousel",
+      "files": ["^/embla-carousel\\.umd\\.js$"]
+    },
+    {
+      "npm": "@splidejs/splide",
+      "files": [
+        "^/dist/js/splide(\\.min)?\\.js$",
+        "^/dist/css/splide(-core)?(\\.min)?\\.css$",
+        "^/dist/css/themes/splide-[^/]+(\\.min)?\\.css$"
+      ]
+    },
+    {
+      "npm": "swiper",
+      "files": [
+        "^/swiper-bundle(\\.min)?\\.(js|css)$",
+        "^/(js|css)/swiper(\\.min)?\\.(js|css)$",
+        "^/swiper(\\.min)?\\.css$"
+      ]
+    },
+    {
+      "npm": "bootstrap",
+      "files": [
+        "^/dist/js/bootstrap(\\.bundle)?(\\.min)?\\.js$",
+        "^/dist/css/bootstrap(-grid|-reboot|-utilities)?(\\.min)?\\.css$"
+      ]
+    }
+  ]
+}
