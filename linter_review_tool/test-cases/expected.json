@@ -93,6 +93,12 @@
   "bad/bad-jsx-core-overwrite.jsx": [
     "shoptet/no-core-overwrite@blocker:3"
   ],
+  "bad/bad-jsx-in-cjs.cjs": [
+    "CodeQuality@blocker"
+  ],
+  "bad/bad-jsx-in-js.js": [
+    "no-eval@blocker"
+  ],
   "bad/bad-jsx-practices.jsx": [
     "@typescript-eslint/no-unused-vars@blocker",
     "getter-return@blocker",
@@ -236,6 +242,9 @@
     "shoptet/no-global-console@blocker",
     "shoptet/no-settimeout-hack@blocker:3",
     "shoptet/prefer-fetch@recommend"
+  ],
+  "bad/bad-ts-in-js.js": [
+    "CodeQuality@blocker"
   ],
   "bad/bad-ts-naming.ts": [
     "shoptet/camelcase@recommend"
