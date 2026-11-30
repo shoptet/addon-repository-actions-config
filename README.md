@@ -79,23 +79,23 @@ assigned (submitted reviews count), and — post-merge — audits WHO merged
   it (off-diff anchors would be rejected); such findings appear only in the run
   Summary.
 - *Code outside `src/` is linted, but does not block yet.* The PR gate also
-  lints the rest of the repository (`--repo-root=.`), minus what never ships:
-  everything the `src/` rules skip (`node_modules/`, `dist/`, `vendor/`,
-  minified, declarations, tests), plus `build/`, `coverage/`, `test/`,
-  `tests/`, `cypress/`, `e2e/`, `docs/`, `grunt/`, `scripts/`, `*.config.*`,
-  `Gruntfile.*` / `gulpfile.*`, Storybook stories, test setup files, every
-  JS/TS file at the repository root (where build scripts live —
-  `webpack.config.js`, a partner's own `proxySync.js`) and the review tool's
-  own checkout. During the rollout, findings there are recommendations (⚠️)
-  that appear **only in the run Summary** — no inline comments, so a PR that
-  touches a large vendored file is not flooded — and the Summary lists the
-  files linted outside `src/`. The PR gets one short review saying how many
-  there are, repeated only when they change. A PR that passes today is not
-  blocked, and a crash while linting outside `src/` is reported in the
-  Summary without affecting the `src/` verdict.
-  Accepted gaps: tooling in a subdirectory with a name the list does not know
-  is linted (non-blocking), and a backup copy of old code (`backup/`) is
-  linted like source.
+  lints the rest of the repository (`--repo-root=.`, on pull_request events
+  only), minus what never ships: everything the `src/` rules skip
+  (`node_modules/`, `dist/`, `vendor/`, minified, declarations, tests), plus
+  `build/`, `coverage/`, `test/`, `tests/`, `cypress/`, `e2e/`, `docs/`,
+  `grunt/`, `scripts/`, `*.config.*`, `Gruntfile.*` / `gulpfile.*`, Storybook
+  stories, test setup files, every JS/TS file at the repository root (where
+  build scripts live — `webpack.config.js`, a partner's own `proxySync.js`)
+  and the review tool's own checkout. During the rollout, findings there are
+  recommendations (⚠️) that appear **only in the run Summary** — no inline
+  comments, so a PR that touches a large vendored file is not flooded — and
+  the Summary lists the files linted outside `src/`. The PR gets one short
+  review saying how many there are, repeated only when they change. A PR that
+  passes today is not blocked, and a crash while linting outside `src/` is
+  reported in the Summary without affecting the `src/` verdict. Accepted gaps:
+  tooling in a subdirectory with a name the list does not know is linted
+  (non-blocking), and a backup copy of old code (`backup/`) is linted like
+  source.
 - *Verified third-party libraries outside `src/` are not linted.* A JS or CSS
   file of at least 1 KiB **outside** `src/` whose **content** (SHA-256) is a
   file published by a library on jsDelivr (npm or GitHub) with at least 1

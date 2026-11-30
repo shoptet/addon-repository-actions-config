@@ -117,16 +117,21 @@ function summaryOnlyIdentity(d) {
 }
 
 /**
- * Identity of a set of Summary-only findings (their identities, order-free).
+ * Identity of a multiset of Summary-only findings (their identities,
+ * order-free; each occurrence counts).
  * The PR gate posts a body-only review announcing them once per distinct set
  * and recognises an earlier announcement by this digest, so pushes that do
  * not change those findings do not repeat it.
  */
 function summaryOnlyDigest(keys) {
-  return crypto
-    .createHash('sha1')
-    .update(JSON.stringify([...new Set(keys)].sort()))
-    .digest('hex');
+  return (
+    crypto
+      .createHash('sha1')
+      // A multiset, not a set: another occurrence of the same finding is news
+      // (Roman on #32), a plain line shift is not (the identity has no line).
+      .update(JSON.stringify([...keys].sort()))
+      .digest('hex')
+  );
 }
 
 module.exports = {

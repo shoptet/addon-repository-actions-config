@@ -942,11 +942,12 @@ fs.rmSync(jsxErrTmp, { recursive: true, force: true });
     summaryOnlyDigest([summaryOnlyIdentity(at(3))]) ===
       summaryOnlyDigest([summaryOnlyIdentity(at(9))]) &&
     summaryOnlyDigest([summaryOnlyIdentity(at(3))]) !==
-      summaryOnlyDigest([summaryOnlyIdentity(at(3, 'other'))])
+      summaryOnlyDigest([summaryOnlyIdentity(at(3, 'other'))]) &&
+    // another occurrence of the same finding is news (a multiset)
+    summaryOnlyDigest([summaryOnlyIdentity(at(3))]) !==
+      summaryOnlyDigest([summaryOnlyIdentity(at(3)), summaryOnlyIdentity(at(7))])
   ) {
-    pass(
-      'summaryOnlyDigest: order-free, line-insensitive identity of a set of Summary-only findings',
-    );
+    pass('summaryOnlyDigest: order-free, line-insensitive multiset of Summary-only findings');
   } else {
     fail('summaryOnlyDigest broken');
   }
