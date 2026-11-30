@@ -146,7 +146,7 @@ jobs:
             const { execFileSync } = require('child_process');
             // Shared, self-tested logic (diff parsing + fingerprinting) lives in
             // the checked-out tool so it is covered by the linter self-test.
-            const { parseAddedLines, findingFingerprint: fp, formatFileList, isSummaryOnly, summaryOnlyDigest } = require(
+            const { parseAddedLines, findingFingerprint: fp, formatFileList, isSummaryOnly, summaryOnlyIdentity, summaryOnlyDigest } = require(
               `${process.env.GITHUB_WORKSPACE}/review-tool/linter_review_tool/lib/reconcile-utils.js`
             );
             const MARKER = 'shoptet-review-fp';
@@ -351,11 +351,17 @@ jobs:
             // PR with nothing else still hears about them, and a push that does
             // not change them does not repeat the announcement.
             const SUMMARY_ONLY_MARKER = 'shoptet-review-summary-only';
-            const summaryOnlyMark = summaryOnlyCount > 0 ? `<!-- ${SUMMARY_ONLY_MARKER}:${summaryOnlyDigest(summaryOnly)} -->` : '';
+            // Every finding outside src/ counts for the announcement, also an
+            // unanchored one (a 20k-line file, a parse error off the diff) —
+            // summaryOnlyCount leaves those out only for the shown/total math.
+            const outsideCount = summaryOnly.size;
+            const summaryOnlyMark = outsideCount > 0
+              ? `<!-- ${SUMMARY_ONLY_MARKER}:${summaryOnlyDigest([...summaryOnly].map((key) => summaryOnlyIdentity(wanted.get(key))))} -->`
+              : '';
             const summaryOnlyAnnounced = summaryOnlyMark !== '' && reviews.some(
               (r) => r.user && r.user.login === 'github-actions[bot]' && (r.body || '').includes(summaryOnlyMark)
             );
-            if (comments.length || (blockers > 0 && !hasRequest) || (summaryOnlyCount > 0 && !summaryOnlyAnnounced)) {
+            if (comments.length || (blockers > 0 && !hasRequest) || (outsideCount > 0 && !summaryOnlyAnnounced)) {
               const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
               const counts = `**${blockers}** blocker(s)`
                 + (recommendations > 0 ? ` and ${recommendations} recommendation(s)` : '');
@@ -370,8 +376,8 @@ jobs:
               if (unanchoredCount > 0) {
                 body += ` ${unanchoredCount} finding(s) are in files whose changed lines could not be resolved and appear only in the Summary.`;
               }
-              if (summaryOnlyCount > 0) {
-                body += ` ${summaryOnlyCount} recommendation(s) in files outside \`src/\` appear only in the Summary.\n\n${summaryOnlyMark}`;
+              if (outsideCount > 0) {
+                body += ` ${outsideCount} recommendation(s) in files outside \`src/\` appear only in the Summary.\n\n${summaryOnlyMark}`;
               }
               // A single review with ~100 comments still trips GitHub's secondary
               // content-creation limit (~25-30 per review is safe), so post in

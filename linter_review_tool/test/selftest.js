@@ -929,12 +929,24 @@ fs.rmSync(jsxErrTmp, { recursive: true, force: true });
   }
 }
 {
-  const { summaryOnlyDigest } = require('../lib/reconcile-utils');
+  const { summaryOnlyDigest, summaryOnlyIdentity } = require('../lib/reconcile-utils');
+  const at = (line, message = 'eval can be harmful.') => ({
+    location: { path: 'libs/a.js', range: { start: { line } } },
+    code: { value: 'no-eval' },
+    message,
+  });
   if (
     summaryOnlyDigest(new Set(['b', 'a'])) === summaryOnlyDigest(['a', 'b']) &&
-    summaryOnlyDigest(['a']) !== summaryOnlyDigest(['a', 'b'])
+    summaryOnlyDigest(['a']) !== summaryOnlyDigest(['a', 'b']) &&
+    // a line shift is not a new announcement, a different finding is
+    summaryOnlyDigest([summaryOnlyIdentity(at(3))]) ===
+      summaryOnlyDigest([summaryOnlyIdentity(at(9))]) &&
+    summaryOnlyDigest([summaryOnlyIdentity(at(3))]) !==
+      summaryOnlyDigest([summaryOnlyIdentity(at(3, 'other'))])
   ) {
-    pass('summaryOnlyDigest: order-free identity of a set of Summary-only findings');
+    pass(
+      'summaryOnlyDigest: order-free, line-insensitive identity of a set of Summary-only findings',
+    );
   } else {
     fail('summaryOnlyDigest broken');
   }
@@ -973,6 +985,7 @@ const SCOPE_FILES = {
   'custom/x.stories.js': "eval('story');\n",
   'custom/vitest.setup.js': "eval('setup');\n",
   'excluded/e.js': "eval('excluded');\n",
+  'docs/medailonek/store.html': '<img src="a.png">\n',
 };
 for (const [name, content] of Object.entries(SCOPE_FILES)) {
   fs.mkdirSync(path.dirname(path.join(scopeTmp, name)), { recursive: true });
@@ -1049,6 +1062,7 @@ const NOT_LINTED = [
   'custom/x.stories.js',
   'custom/vitest.setup.js',
   'excluded/e.js',
+  'docs/medailonek/store.html',
 ];
 const LINTED_NON_BLOCKING = [
   'libs/own.js',

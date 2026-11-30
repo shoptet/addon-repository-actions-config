@@ -108,7 +108,16 @@ function isSummaryOnly(diagnostic, outsideSrc) {
 }
 
 /**
- * Identity of a set of Summary-only findings (their fingerprints, order-free).
+ * A Summary-only finding as it counts for the announcement: file, rule and
+ * message, WITHOUT the line — an edit above the findings shifts their lines
+ * but announces nothing new (Roman on #32).
+ */
+function summaryOnlyIdentity(d) {
+  return JSON.stringify([d.location.path, (d.code && d.code.value) || '', d.message]);
+}
+
+/**
+ * Identity of a set of Summary-only findings (their identities, order-free).
  * The PR gate posts a body-only review announcing them once per distinct set
  * and recognises an earlier announcement by this digest, so pushes that do
  * not change those findings do not repeat it.
@@ -116,7 +125,7 @@ function isSummaryOnly(diagnostic, outsideSrc) {
 function summaryOnlyDigest(keys) {
   return crypto
     .createHash('sha1')
-    .update(JSON.stringify([...keys].sort()))
+    .update(JSON.stringify([...new Set(keys)].sort()))
     .digest('hex');
 }
 
@@ -125,5 +134,6 @@ module.exports = {
   findingFingerprint,
   formatFileList,
   isSummaryOnly,
+  summaryOnlyIdentity,
   summaryOnlyDigest,
 };

@@ -265,6 +265,9 @@ const OUTSIDE_IGNORE = [
   ...IGNORE,
   '**/build/**',
   '**/coverage/**',
+  // Documentation and store texts (an addon's `docs/medailonek/*.html`
+  // description), not deployed code.
+  '**/docs/**',
   '**/test/**',
   '**/tests/**',
   '**/cypress/**',
