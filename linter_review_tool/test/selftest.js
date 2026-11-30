@@ -16,11 +16,6 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-// Deterministic and offline: no third-party lookup over the network in the
-// review.js runs below (CZ3TDR1-937); the contract that needs one passes an
-// offline map explicitly.
-process.env.SHOPTET_LINT_THIRD_PARTY = 'off';
-
 const ROOT = path.join(__dirname, '..');
 const CASES = path.join(ROOT, 'test-cases');
 const spec = JSON.parse(fs.readFileSync(path.join(CASES, 'expected.json'), 'utf8'));
@@ -863,69 +858,43 @@ if (
 }
 fs.rmSync(jsxErrTmp, { recursive: true, force: true });
 
-// The live lookup's whole-run budget and circuit breaker (PR #32 review, P2):
-// three failures in a row, or 20 s in total, and no further request is made.
+// The committed hash list (CZ3TDR1-988): it loads, covers the libraries the
+// partner repos vendor, and the gate's verification makes no network request.
 {
-  const { createBreaker } = require('../lib/third-party');
-  let clock = 0;
-  const breaker = createBreaker(() => clock);
-  breaker.failed();
-  breaker.failed();
-  const stillClosed = !breaker.open();
-  breaker.answered(); // an answer (also a 404) resets the streak
-  breaker.failed();
-  breaker.failed();
-  const resetWorked = !breaker.open();
-  breaker.failed();
-  const tripped = breaker.open();
-  breaker.answered(); // a late in-flight success must not re-open it (latched)
-  const latched = breaker.open();
-  clock = 0;
-  const timed = createBreaker(() => clock);
-  clock = 19000;
-  const capped = timed.remaining() === 1000; // each request's timeout is capped by it
-  clock = 20001;
-  if (stillClosed && resetWorked && tripped && latched && capped && timed.open()) {
-    pass(
-      'third-party lookup: latched circuit breaker after 3 failures in a row, 20 s budget caps timeouts',
-    );
+  const { loadHashList } = require('../lib/third-party');
+  const list = JSON.parse(fs.readFileSync(path.join(ROOT, 'third-party', 'hashes.json'), 'utf8'));
+  const config = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'third-party', 'libraries.json'), 'utf8'),
+  );
+  const lookup = loadHashList(path.join(ROOT, 'third-party', 'hashes.json'));
+  const everyLibraryListed = config.libraries.every((library) =>
+    list.libraries.some((entry) => entry.startsWith(`${library.npm}@`)),
+  );
+  const indexesValid = Object.values(list.hashes).every(
+    (index) => Number.isInteger(index) && index >= 0 && index < list.libraries.length,
+  );
+  const source = fs.readFileSync(path.join(ROOT, 'lib', 'third-party.js'), 'utf8');
+  const offline = !/\bfetch\s*\(|require\(['"](https?|net|dns)['"]\)/.test(source);
+  // a listed hash resolves to its library version, an unknown one to nothing
+  const [someHash, someIndex] = Object.entries(list.hashes)[0];
+  const knownHit =
+    lookup &&
+    lookup(someHash) === list.libraries[someIndex] &&
+    lookup('0'.repeat(64)) === null &&
+    list.libraries.some((entry) => entry === 'embla-carousel@8.6.0');
+  if (
+    lookup &&
+    Object.keys(list.hashes).length > 1000 &&
+    everyLibraryListed &&
+    indexesValid &&
+    offline &&
+    knownHit
+  ) {
+    pass('third-party hash list: committed, covers every curated library, no network in the gate');
   } else {
     fail(
-      `third-party breaker broken: ${JSON.stringify([stillClosed, resetWorked, tripped, timed.open()])}`,
+      `third-party hash list broken: ${JSON.stringify({ size: Object.keys(list.hashes).length, everyLibraryListed, indexesValid, offline })}`,
     );
-  }
-}
-
-// One statistics request per library, also with lookups in flight at once
-// (the promise is cached, not the result — Copilot on #32). Run in a child
-// process: the check is asynchronous and this script is synchronous.
-{
-  const probe = `
-    const { networkLookup } = require(${JSON.stringify(path.join(ROOT, 'lib', 'third-party.js'))});
-    let statsCalls = 0;
-    const fakeFetch = async (url) => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      if (url.includes('/lookup/hash/')) {
-        return { status: 200, ok: true, json: async () => ({ type: 'npm', name: 'lib', version: '1' }) };
-      }
-      statsCalls += 1;
-      return { status: 200, ok: true, json: async () => ({ hits: { total: 5000000 } }) };
-    };
-    const lookup = networkLookup(fakeFetch);
-    Promise.all(['a', 'b', 'c'].map((hash) => lookup(hash))).then((hits) => {
-      process.stdout.write(JSON.stringify({ statsCalls, hits: hits.map((hit) => hit && hit.hits) }));
-    });
-  `;
-  let result = null;
-  try {
-    result = JSON.parse(execFileSync(process.execPath, ['-e', probe], { encoding: 'utf8' }));
-  } catch (e) {
-    /* handled below */
-  }
-  if (result && result.statsCalls === 1 && result.hits.every((hits) => hits === 5000000)) {
-    pass('third-party lookup: one statistics request per library, even in parallel');
-  } else {
-    fail(`third-party stats cache broken: ${JSON.stringify(result)}`);
   }
 }
 {
@@ -958,15 +927,13 @@ fs.rmSync(jsxErrTmp, { recursive: true, force: true });
 // never ships: build output, tooling (root-level JS, *.config.*, grunt/,
 // scripts/), tests, stories, setup files and --exclude'd directories. Outside
 // src/ only, a file whose content is a popular published library (offline map
-// here, jsDelivr in CI) is not linted and is listed in `thirdParty`; a
-// modified copy, an unpopular package and a match from the partner's own
-// GitHub account are linted. In src/ nothing is verified.
+// here, the committed third-party/hashes.json in CI) is not linted, in either
+// scope, and is listed in `thirdParty`; a modified copy and a file that is in
+// no list are linted.
 const scopeTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lrt-outside-'));
 const LIB = `export const big = '${'x'.repeat(1100)}';\neval('lib');\n`;
 const MODIFIED = LIB.replace("'lib'", "'lib2'");
 const UNPOPULAR = `export const other = '${'y'.repeat(1100)}';\neval('other');\n`;
-const OWN_GH = `export const mine = '${'z'.repeat(1100)}';\neval('mine');\n`;
-const FOREIGN_GH = `export const slick = '${'w'.repeat(1100)}';\neval('slick');\n`;
 const SCOPE_FILES = {
   'src/a.js': 'export const a = 1;\n',
   'src/vendor-lib.js': LIB,
@@ -974,8 +941,6 @@ const SCOPE_FILES = {
   'libs/lib.js': LIB,
   'libs/lib-modified.js': MODIFIED,
   'libs/unpopular.js': UNPOPULAR,
-  'libs/own-addon.js': OWN_GH,
-  'libs/slick.js': FOREIGN_GH,
   'custom/page.html': '<img src="a.png">\n',
   'proxySync.js': "eval('root tooling');\n",
   'webpack.factory.config.js': "eval('config');\n",
@@ -994,38 +959,14 @@ for (const [name, content] of Object.entries(SCOPE_FILES)) {
 }
 const { sha256: sha256Of } = require('../lib/third-party');
 const mapFile = path.join(scopeTmp, 'excluded', 'third-party-map.json');
+const testLibrary = 'some-lib@1.0.0';
 fs.writeFileSync(
   mapFile,
   JSON.stringify({
-    [sha256Of(path.join(scopeTmp, 'libs/lib.js'))]: {
-      type: 'npm',
-      name: 'some-lib',
-      version: '1.0.0',
-      hits: 5000000,
-    },
-    [sha256Of(path.join(scopeTmp, 'libs/own-addon.js'))]: {
-      type: 'gh',
-      name: 'Partner-Co/addon',
-      version: '1.4.0',
-      hits: 3000000,
-    },
-    [sha256Of(path.join(scopeTmp, 'libs/slick.js'))]: {
-      type: 'gh',
-      name: 'kenwheeler/slick',
-      version: '1.8.0',
-      hits: 368000000,
-    },
-    [sha256Of(path.join(scopeTmp, 'src/vendor-lib.js'))]: {
-      type: 'npm',
-      name: 'some-lib',
-      version: '1.0.0',
-      hits: 5000000,
-    },
-    [sha256Of(path.join(scopeTmp, 'libs/unpopular.js'))]: {
-      type: 'npm',
-      name: 'my-own-lib',
-      version: '0.0.1',
-      hits: 12,
+    libraries: [testLibrary],
+    hashes: {
+      [sha256Of(path.join(scopeTmp, 'libs/lib.js'))]: 0,
+      [sha256Of(path.join(scopeTmp, 'src/vendor-lib.js'))]: 0,
     },
   }),
 );
@@ -1033,7 +974,6 @@ const mapEnv = {
   ...process.env,
   SHOPTET_LINT_THIRD_PARTY: '',
   SHOPTET_LINT_THIRD_PARTY_MAP: mapFile,
-  GITHUB_REPOSITORY_OWNER: 'partner-co',
 };
 const scopeArgs = [
   path.join(scopeTmp, 'src'),
@@ -1053,7 +993,7 @@ const posixPath = (f) => f.split(path.sep).join('/');
 const scopeDiagsIn = (name) => scopeDiags.filter((d) => posixPath(d.location.path).endsWith(name));
 const NOT_LINTED = [
   'libs/lib.js',
-  'libs/slick.js',
+  'src/vendor-lib.js',
   'proxySync.js',
   'webpack.factory.config.js',
   'grunt/copy.js',
@@ -1069,29 +1009,24 @@ const LINTED_NON_BLOCKING = [
   'libs/own.js',
   'libs/lib-modified.js',
   'libs/unpopular.js',
-  'libs/own-addon.js',
   'custom/page.html',
 ];
 const thirdPartyList = ((scopeJson && scopeJson.thirdParty) || []).map(
   (t) => `${posixPath(t.file).split('/').slice(-2).join('/')}=${t.library}`,
 );
-// src/ is never verified (its verdict must not depend on an external
-// service): the library copy there is linted and blocks, as on main.
-const srcLibBlocks = scopeDiagsIn('src/vendor-lib.js').some((d) => d.severity === 'ERROR');
 const scopeOk =
   scopeRun.status === 0 &&
-  scopePlain.status === 1 &&
-  srcLibBlocks &&
+  scopePlain.status === 0 &&
   NOT_LINTED.every((name) => scopeDiagsIn(name).length === 0) &&
   LINTED_NON_BLOCKING.every(
     (name) =>
       scopeDiagsIn(name).length > 0 && scopeDiagsIn(name).every((d) => d.severity === 'WARNING'),
   ) &&
   JSON.stringify(thirdPartyList.sort()) ===
-    JSON.stringify(['libs/lib.js=some-lib@1.0.0', 'libs/slick.js=kenwheeler/slick@1.8.0']);
+    JSON.stringify(['libs/lib.js=some-lib@1.0.0', 'src/vendor-lib.js=some-lib@1.0.0']);
 if (scopeOk) {
   pass(
-    "code outside src/ is linted non-blocking; tooling, tests and excluded dirs are not; verified libraries are skipped outside src/ only, never the partner's own GitHub repo",
+    'code outside src/ is linted non-blocking; tooling, tests and excluded dirs are not; listed libraries are skipped in both scopes, a modified copy or an unlisted one is linted',
   );
 } else {
   fail(
@@ -1102,6 +1037,7 @@ if (scopeOk) {
 // non-blocking: the run still succeeds, src/ is still gated, and the payload
 // says what failed (Copilot on #32). Skipped where chmod does not bite (root).
 {
+  fs.writeFileSync(path.join(scopeTmp, 'src', 'crash-bad.js'), "export const x = eval('1');\n");
   const locked = path.join(scopeTmp, 'libs', 'locked.js');
   fs.writeFileSync(locked, 'export const locked = 1;\n');
   fs.chmodSync(locked, 0o000);
@@ -1122,7 +1058,7 @@ if (scopeOk) {
     const srcStillGated =
       crashJson &&
       crashJson.diagnostics.some(
-        (d) => posixPath(d.location.path).endsWith('src/vendor-lib.js') && d.severity === 'ERROR',
+        (d) => posixPath(d.location.path).endsWith('src/crash-bad.js') && d.severity === 'ERROR',
       );
     if (crashRun.status === 0 && srcStillGated && crashJson && crashJson.outsideError) {
       pass('a crash outside src/ is non-blocking: src/ is still gated, outsideError says why');
