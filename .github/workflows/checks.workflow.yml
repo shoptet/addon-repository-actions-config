@@ -457,7 +457,9 @@ jobs:
                 (partial
                   ? ` — ${shown} of ${total} shown as PR comments` +
                     (unanchoredSrcCount > 0 ? ` (${unanchoredSrcCount} unanchored — inline comments not possible for their files)` : '') +
-                    (summaryOnlyCount > 0 ? ` (${summaryOnlyCount} outside \`src/\` — Summary only during the rollout)` : '') +
+                    // outsideCount, like the review body: an unanchored finding
+                    // outside src/ belongs here, not in the unanchored note (Roman on #32).
+                    (outsideCount > 0 ? ` (${outsideCount} outside \`src/\` — Summary only during the rollout)` : '') +
                     `, full list below.`
                   : '.'),
                 true
