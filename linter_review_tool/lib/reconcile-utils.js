@@ -87,4 +87,58 @@ function findingFingerprint(d) {
     .digest('hex');
 }
 
-module.exports = { parseAddedLines, findingFingerprint };
+/**
+ * A Summary list of files: the first `max` entries as inline code, joined by
+ * ", ", plus " … and N more" for the rest. `label` renders one entry (a path
+ * string by default). Used by the checks workflow's Summary blocks.
+ */
+function formatFileList(entries, label = (entry) => `\`${entry}\``, max = 20) {
+  const list = entries.slice(0, max).map(label).join(', ');
+  const more = entries.length > max ? ` … and ${entries.length - max} more` : '';
+  return `${list}${more}`;
+}
+
+/**
+ * Findings in files linted outside the lint target (`outsideSrc` in the
+ * payload) are Summary-only during the rollout (CZ3TDR1-937): never posted
+ * inline, so a PR touching a large modified library copy is not flooded.
+ */
+function isSummaryOnly(diagnostic, outsideSrc) {
+  return outsideSrc.has(diagnostic.location.path);
+}
+
+/**
+ * A Summary-only finding as it counts for the announcement: file, rule and
+ * message, WITHOUT the line — an edit above the findings shifts their lines
+ * but announces nothing new (Roman on #32).
+ */
+function summaryOnlyIdentity(d) {
+  return JSON.stringify([d.location.path, (d.code && d.code.value) || '', d.message]);
+}
+
+/**
+ * Identity of a multiset of Summary-only findings (their identities,
+ * order-free; each occurrence counts).
+ * The PR gate posts a body-only review announcing them once per distinct set
+ * and recognises an earlier announcement by this digest, so pushes that do
+ * not change those findings do not repeat it.
+ */
+function summaryOnlyDigest(keys) {
+  return (
+    crypto
+      .createHash('sha1')
+      // A multiset, not a set: another occurrence of the same finding is news
+      // (Roman on #32), a plain line shift is not (the identity has no line).
+      .update(JSON.stringify([...keys].sort()))
+      .digest('hex')
+  );
+}
+
+module.exports = {
+  parseAddedLines,
+  findingFingerprint,
+  formatFileList,
+  isSummaryOnly,
+  summaryOnlyIdentity,
+  summaryOnlyDigest,
+};
