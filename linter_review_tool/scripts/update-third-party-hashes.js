@@ -17,8 +17,8 @@
  * lines and the diff reads like code. A file published unchanged in several
  * versions maps to the newest one. Before writing, the script prints a
  * per-library summary against the committed file (versions and hashes added
- * and removed), and it refuses to write when a library loses versions,
- * unless `--allow-shrink` is passed.
+ * and removed), and it refuses to write when a library loses a version or a
+ * hash, unless `--allow-shrink` is passed.
  *
  * Left out on purpose (libraries.json):
  * - prereleases (`-alpha`, `-beta`, `-rc`): not what a partner should ship;
@@ -114,19 +114,33 @@ function libraryOf(nameAtVersion) {
   return nameAtVersion.slice(0, nameAtVersion.lastIndexOf('@'));
 }
 
-function readCommitted() {
+// The committed list to compare against. Missing (the first generation) is an
+// empty list; unreadable or corrupt (a merge conflict left in it) throws: the
+// shrink guard must never compare against nothing and overwrite silently
+// (PR #33 review, round 2).
+function readCommitted(file = OUTPUT) {
+  let text;
   try {
-    const parsed = JSON.parse(fs.readFileSync(OUTPUT, 'utf8'));
-    // the earlier { libraries: […], hashes: { hash: index } } format
-    if (Array.isArray(parsed.libraries) && parsed.hashes) {
-      return Object.fromEntries(
-        Object.entries(parsed.hashes).map(([hash, index]) => [hash, parsed.libraries[index]]),
-      );
-    }
-    return parsed;
-  } catch {
-    return {};
+    text = fs.readFileSync(file, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw error;
   }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new Error(
+      `${OUTPUT} is not valid JSON (${error.message}); fix or restore it from git first`,
+    );
+  }
+  // the earlier { libraries: […], hashes: { hash: index } } format
+  if (Array.isArray(parsed.libraries) && parsed.hashes) {
+    return Object.fromEntries(
+      Object.entries(parsed.hashes).map(([hash, index]) => [hash, parsed.libraries[index]]),
+    );
+  }
+  return parsed;
 }
 
 /** Per-library versions and hashes, added and removed, against the committed list. */
@@ -153,7 +167,10 @@ function summarize(before, after) {
         `${ha.size} hash(es) (+${addedHashes} −${removedHashes})` +
         (removedVersions.length ? `; removed: ${removedVersions.sort().join(', ')}` : ''),
     );
-    if (removedVersions.length) shrunk.push(library);
+    // Losing a hash is shrinking too, not only losing a version: a partial
+    // listing that keeps one file of a version would otherwise pass. A hash
+    // that only moves to a newer version is not removed (round 2, tip A).
+    if (removedVersions.length || removedHashes > 0) shrunk.push(library);
   }
   return shrunk;
 }
@@ -199,7 +216,7 @@ async function main() {
   const shrunk = summarize(readCommitted(), after);
   if (shrunk.length && !allowShrink) {
     throw new Error(
-      `${shrunk.join(', ')} would lose versions; nothing written. Check jsDelivr, or pass --allow-shrink if it is intended.`,
+      `${shrunk.join(', ')} would lose versions or hashes; nothing written. Check jsDelivr, or pass --allow-shrink if it is intended.`,
     );
   }
   fs.writeFileSync(OUTPUT, `${JSON.stringify(after, null, 2)}\n`);
@@ -213,4 +230,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { satisfies };
+module.exports = { satisfies, summarize, readCommitted };

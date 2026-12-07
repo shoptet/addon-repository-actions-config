@@ -922,6 +922,49 @@ fs.rmSync(jsxErrTmp, { recursive: true, force: true });
     );
   }
 }
+// The generator's shrink guard (PR #33 review, round 2): losing a hash is
+// shrinking even when the version stays (a partial listing), a hash that only
+// moves to a newer version of the same library is not, and a corrupt
+// committed list is an error, never an empty one to overwrite silently.
+{
+  const { summarize, readCommitted } = require('../scripts/update-third-party-hashes');
+  const quiet = console.log;
+  console.log = () => {};
+  let partial;
+  let moved;
+  try {
+    partial = summarize({ a: 'lib@1.0.0', b: 'lib@1.0.0' }, { a: 'lib@1.0.0' });
+    moved = summarize({ a: 'lib@1.0.0' }, { a: 'lib@1.1.0', c: 'lib@1.0.0' });
+  } finally {
+    console.log = quiet;
+  }
+  const guardTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lrt-hashes-'));
+  const corrupt = path.join(guardTmp, 'hashes.json');
+  fs.writeFileSync(corrupt, '{\n<<<<<<< HEAD\n');
+  let corruptThrows = false;
+  try {
+    readCommitted(corrupt);
+  } catch {
+    corruptThrows = true;
+  }
+  const missingIsEmpty =
+    Object.keys(readCommitted(path.join(guardTmp, 'missing.json'))).length === 0;
+  fs.rmSync(guardTmp, { recursive: true, force: true });
+  if (
+    JSON.stringify(partial) === '["lib"]' &&
+    JSON.stringify(moved) === '[]' &&
+    corruptThrows &&
+    missingIsEmpty
+  ) {
+    pass(
+      'hash generator: a lost hash is shrinking, a moved one is not; a corrupt committed list throws',
+    );
+  } else {
+    fail(
+      `hash generator guard broken: ${JSON.stringify({ partial, moved, corruptThrows, missingIsEmpty })}`,
+    );
+  }
+}
 {
   const { summaryOnlyDigest, summaryOnlyIdentity } = require('../lib/reconcile-utils');
   const at = (line, message = 'eval can be harmful.') => ({
