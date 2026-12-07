@@ -1,20 +1,32 @@
 {
-  "$comment": "Curated list of third-party libraries whose published bundle files the gate recognises by content (CZ3TDR1-988). `files` are regular expressions over the file's path inside the npm package; every published version is hashed. Regenerate third-party/hashes.json with `yarn update-third-party-hashes` and review the diff like code. Add a library only when partner repos actually vendor it.",
+  "$comment": "Curated list of third-party libraries whose published bundle files the gate recognises by content (CZ3TDR1-988). `files` are regular expressions over the file's path inside the npm package; every published non-prerelease version is hashed. `vulnerable.range`: versions with a known XSS / prototype-pollution CVE whose JavaScript files are NOT listed, so a partner copy is linted as before (CSS still verifies). `deny`: exact versions never to list. Regenerate third-party/hashes.json with `yarn update-third-party-hashes` and review the diff like code. Add a library only when partner repos actually vendor it.",
   "libraries": [
     {
       "npm": "jquery",
-      "files": ["^/dist/jquery(\\.slim)?(\\.min)?\\.js$"]
+      "files": ["^/dist/jquery(\\.slim)?(\\.min)?\\.js$"],
+      "vulnerable": {
+        "range": "<3.5.0",
+        "reason": "CVE-2020-11022, CVE-2020-11023 (XSS in htmlPrefilter), CVE-2019-11358 (prototype pollution)"
+      }
     },
     {
       "npm": "jquery-ui",
       "files": [
         "^/dist/jquery-ui(\\.min)?\\.(js|css)$",
         "^/dist/themes/[^/]+/jquery-ui(\\.min)?\\.css$"
-      ]
+      ],
+      "vulnerable": {
+        "range": "<1.13.2",
+        "reason": "CVE-2021-41182, CVE-2021-41183, CVE-2021-41184, CVE-2022-31160 (XSS)"
+      }
     },
     {
       "npm": "jquery-ui-dist",
-      "files": ["^/jquery-ui(\\.structure|\\.theme)?(\\.min)?\\.(js|css)$"]
+      "files": ["^/jquery-ui(\\.structure|\\.theme)?(\\.min)?\\.(js|css)$"],
+      "vulnerable": {
+        "range": "<1.13.2",
+        "reason": "CVE-2021-41182, CVE-2021-41183, CVE-2021-41184, CVE-2022-31160 (XSS)"
+      }
     },
     {
       "npm": "slick-carousel",
@@ -50,14 +62,22 @@
         "^/swiper-bundle(\\.min)?\\.(js|css)$",
         "^/(js|css)/swiper(\\.min)?\\.(js|css)$",
         "^/swiper(\\.min)?\\.css$"
-      ]
+      ],
+      "vulnerable": {
+        "range": "<6.5.1",
+        "reason": "CVE-2021-23370 (prototype pollution)"
+      }
     },
     {
       "npm": "bootstrap",
       "files": [
         "^/dist/js/bootstrap(\\.bundle)?(\\.min)?\\.js$",
         "^/dist/css/bootstrap(-grid|-reboot|-utilities)?(\\.min)?\\.css$"
-      ]
+      ],
+      "vulnerable": {
+        "range": "<5.0.0",
+        "reason": "CVE-2019-8331, CVE-2018-14040, CVE-2018-14042 (XSS in tooltip/collapse, < 3.4.1 and 4.0.0-4.3.0), CVE-2024-6484 (3.x carousel XSS), CVE-2024-6531 (4.x carousel XSS); 3.x and 4.x are end of life"
+      }
     }
   ]
 }

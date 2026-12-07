@@ -859,41 +859,66 @@ if (
 fs.rmSync(jsxErrTmp, { recursive: true, force: true });
 
 // The committed hash list (CZ3TDR1-988): it loads, covers the libraries the
-// partner repos vendor, and the gate's verification makes no network request.
+// partner repos vendor, leaves out prereleases and the JavaScript of versions
+// with known CVEs, and the gate's verification makes no network request.
 {
   const { loadHashList } = require('../lib/third-party');
-  const list = JSON.parse(fs.readFileSync(path.join(ROOT, 'third-party', 'hashes.json'), 'utf8'));
+  const { satisfies } = require('../scripts/update-third-party-hashes');
+  const listFile = path.join(ROOT, 'third-party', 'hashes.json');
+  const list = JSON.parse(fs.readFileSync(listFile, 'utf8'));
   const config = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'third-party', 'libraries.json'), 'utf8'),
   );
-  const lookup = loadHashList(path.join(ROOT, 'third-party', 'hashes.json'));
+  const lookup = loadHashList(listFile);
+  const versions = Object.values(list);
+  const libraryOf = (entry) => entry.slice(0, entry.lastIndexOf('@'));
+  const versionOf = (entry) => entry.slice(entry.lastIndexOf('@') + 1);
   const everyLibraryListed = config.libraries.every((library) =>
-    list.libraries.some((entry) => entry.startsWith(`${library.npm}@`)),
+    versions.some((entry) => libraryOf(entry) === library.npm),
   );
-  const indexesValid = Object.values(list.hashes).every(
-    (index) => Number.isInteger(index) && index >= 0 && index < list.libraries.length,
+  const wellFormed = Object.entries(list).every(
+    ([hash, entry]) => /^[0-9a-f]{64}$/.test(hash) && /^.+@\d+\.\d+\.\d+$/.test(entry),
   );
+  const noPrerelease = versions.every((entry) => !versionOf(entry).includes('-'));
+  // jquery publishes JavaScript only, so none of its versions in the list may
+  // be in its vulnerable range
+  const jquery = config.libraries.find((library) => library.npm === 'jquery');
+  const noVulnerableJquery = versions
+    .filter((entry) => libraryOf(entry) === 'jquery')
+    .every((entry) => !satisfies(versionOf(entry), jquery.vulnerable.range));
+  const rangesWork =
+    satisfies('3.4.1', '<3.5.0') &&
+    !satisfies('3.5.0', '<3.5.0') &&
+    satisfies('4.2.0', '<3.4.1 || >=4.0.0 <4.3.1') &&
+    !satisfies('4.3.1', '<3.4.1 || >=4.0.0 <4.3.1') &&
+    satisfies('3.3.7', '<3.4.1 || >=4.0.0 <4.3.1');
   const source = fs.readFileSync(path.join(ROOT, 'lib', 'third-party.js'), 'utf8');
   const offline = !/\bfetch\s*\(|require\(['"](https?|net|dns)['"]\)/.test(source);
   // a listed hash resolves to its library version, an unknown one to nothing
-  const [someHash, someIndex] = Object.entries(list.hashes)[0];
+  const [someHash, someEntry] = Object.entries(list)[0];
   const knownHit =
     lookup &&
-    lookup(someHash) === list.libraries[someIndex] &&
+    lookup(someHash) === someEntry &&
     lookup('0'.repeat(64)) === null &&
-    list.libraries.some((entry) => entry === 'embla-carousel@8.6.0');
+    lookup('__proto__') === null &&
+    versions.includes('embla-carousel@8.6.0');
   if (
     lookup &&
-    Object.keys(list.hashes).length > 1000 &&
+    Object.keys(list).length > 1000 &&
     everyLibraryListed &&
-    indexesValid &&
+    wellFormed &&
+    noPrerelease &&
+    noVulnerableJquery &&
+    rangesWork &&
     offline &&
     knownHit
   ) {
-    pass('third-party hash list: committed, covers every curated library, no network in the gate');
+    pass(
+      'third-party hash list: committed, covers every curated library, no prerelease or vulnerable jQuery, no network in the gate',
+    );
   } else {
     fail(
-      `third-party hash list broken: ${JSON.stringify({ size: Object.keys(list.hashes).length, everyLibraryListed, indexesValid, offline })}`,
+      `third-party hash list broken: ${JSON.stringify({ size: Object.keys(list).length, everyLibraryListed, wellFormed, noPrerelease, noVulnerableJquery, rangesWork, offline, knownHit })}`,
     );
   }
 }
@@ -925,8 +950,8 @@ fs.rmSync(jsxErrTmp, { recursive: true, force: true });
 // Partner code outside src/ (CZ3TDR1-937): with --repo-root, the repository
 // around the target is linted too, NON-BLOCKING (recommendations), minus what
 // never ships: build output, tooling (root-level JS, *.config.*, grunt/,
-// scripts/), tests, stories, setup files and --exclude'd directories. Outside
-// src/ only, a file whose content is a popular published library (offline map
+// scripts/), tests, stories, setup files and --exclude'd directories. A file
+// whose content is a library in the hash list (a test list
 // here, the committed third-party/hashes.json in CI) is not linted, in either
 // scope, and is listed in `thirdParty`; a modified copy and a file that is in
 // no list are linted.
@@ -959,15 +984,11 @@ for (const [name, content] of Object.entries(SCOPE_FILES)) {
 }
 const { sha256: sha256Of } = require('../lib/third-party');
 const mapFile = path.join(scopeTmp, 'excluded', 'third-party-map.json');
-const testLibrary = 'some-lib@1.0.0';
 fs.writeFileSync(
   mapFile,
   JSON.stringify({
-    libraries: [testLibrary],
-    hashes: {
-      [sha256Of(path.join(scopeTmp, 'libs/lib.js'))]: 0,
-      [sha256Of(path.join(scopeTmp, 'src/vendor-lib.js'))]: 0,
-    },
+    [sha256Of(path.join(scopeTmp, 'libs/lib.js'))]: 'some-lib@1.0.0',
+    [sha256Of(path.join(scopeTmp, 'src/vendor-lib.js'))]: 'some-lib@1.0.0',
   }),
 );
 const mapEnv = {
@@ -1069,6 +1090,57 @@ if (scopeOk) {
     }
   }
   fs.chmodSync(locked, 0o644);
+}
+// A target holding only listed libraries fails closed, and says which (PR #33
+// review): the verified files are named in the message and in `skipped`.
+// A corrupt hash list fails safe (everything linted) but warns.
+{
+  const { spawnSync } = require('child_process');
+  const onlyLib = path.join(scopeTmp, 'onlylib');
+  fs.mkdirSync(onlyLib, { recursive: true });
+  fs.writeFileSync(path.join(onlyLib, 'lib.js'), LIB);
+  const onlyRun = spawnSync(process.execPath, ['review.js', onlyLib, '--rdjson'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: mapEnv,
+  });
+  let onlyJson = null;
+  try {
+    onlyJson = JSON.parse(onlyRun.stdout);
+  } catch (e) {
+    /* handled below */
+  }
+  const named =
+    onlyRun.status === 1 &&
+    onlyJson &&
+    onlyJson.skipped.some((f) => posixPath(f).endsWith('onlylib/lib.js')) &&
+    /verified third-party file\(s\): .*lib\.js \(some-lib@1\.0\.0\)/.test(onlyRun.stderr);
+  const corrupt = path.join(scopeTmp, 'excluded', 'corrupt.json');
+  fs.writeFileSync(corrupt, '{bad');
+  const corruptRun = spawnSync(process.execPath, ['review.js', onlyLib, '--rdjson'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: { ...mapEnv, SHOPTET_LINT_THIRD_PARTY_MAP: corrupt },
+  });
+  let corruptJson = null;
+  try {
+    corruptJson = JSON.parse(corruptRun.stdout);
+  } catch (e) {
+    /* handled below */
+  }
+  const warned =
+    /::warning::third-party hash list unreadable/.test(corruptRun.stderr) &&
+    corruptJson &&
+    corruptJson.diagnostics.some((d) => d.code.value === 'no-eval');
+  if (named && warned) {
+    pass(
+      'only listed libraries in the target: fail closed and named; a corrupt hash list warns and lints everything',
+    );
+  } else {
+    fail(
+      `verified-only / corrupt-list contract broken: named=${named} warned=${warned} status=${onlyRun.status}/${corruptRun.status}`,
+    );
+  }
 }
 fs.rmSync(scopeTmp, { recursive: true, force: true });
 

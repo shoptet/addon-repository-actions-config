@@ -17,7 +17,8 @@
  * Environment (local and tool-level runs; the PR gate sets neither):
  * - SHOPTET_LINT_THIRD_PARTY=off — no verification (every file is linted).
  * - SHOPTET_LINT_THIRD_PARTY_MAP=<file.json> — a hash list in the same format
- *   as hashes.json, used instead of the committed one (tests).
+ *   as hashes.json (`{ "<sha256 hex>": "name@version" }`), used instead of the
+ *   committed one (tests).
  */
 
 const crypto = require('crypto');
@@ -33,16 +34,28 @@ function sha256(filePath) {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
-/** `hash → "name@version"` from a hashes.json-format file, or null. */
+/**
+ * `hash → "name@version"` from a hashes.json-format file
+ * (`{ "<sha256 hex>": "name@version" }`), or null. An unreadable or corrupt
+ * list fails safe — nothing verifies, every library is linted — but not
+ * silently: the run warns, so an operator can tell why library files in src/
+ * suddenly report findings (PR #33 review).
+ */
 function loadHashList(file) {
   try {
-    const { libraries, hashes } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const hashes = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!hashes || typeof hashes !== 'object' || Array.isArray(hashes)) {
+      throw new Error('not a hash → "name@version" object');
+    }
     return (hash) => {
-      const index = hashes[hash];
-      return typeof index === 'number' && libraries[index] ? libraries[index] : null;
+      const library = Object.prototype.hasOwnProperty.call(hashes, hash) ? hashes[hash] : null;
+      return typeof library === 'string' ? library : null;
     };
-  } catch {
-    return null; // unreadable list: nothing verifies, everything is linted
+  } catch (error) {
+    console.error(
+      `::warning::third-party hash list unreadable (${file}: ${error.message}), libraries are linted`,
+    );
+    return null;
   }
 }
 

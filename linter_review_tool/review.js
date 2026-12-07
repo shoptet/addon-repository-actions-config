@@ -408,18 +408,20 @@ async function main() {
   if (total === 0) {
     // Fail closed either way — but say WHY: "all candidates skipped" is a very
     // different situation from "nothing matched at all".
-    // Verified third-party files count as skipped here: a target holding only
-    // library files has nothing of the partner's to lint.
-    const skippedCount =
-      files.skipped.length +
-      (gathered.js.length + gathered.styles.length - files.js.length - files.styles.length);
+    // Verified third-party files count as skipped here, and are named: a
+    // target holding only library files has nothing of the partner's to lint.
+    const verifiedInTarget = [...gathered.js, ...gathered.styles].filter((f) => verified.has(f));
+    const skippedCount = files.skipped.length + verifiedInTarget.length;
+    const verifiedNote = verifiedInTarget.length
+      ? ` ${verifiedInTarget.length} verified third-party file(s): ${verifiedInTarget.map((f) => `${path.relative(process.cwd(), f)} (${verified.get(f)})`).join(', ')}.`
+      : '';
     const message = skippedCount
-      ? `${skippedCount} candidate file(s) found in ${targetPath}, but all were skipped (minified/vendored/declaration/test/foreign-source/hidden/symlinked/verified third-party) — nothing lintable.`
+      ? `${skippedCount} candidate file(s) found in ${targetPath}, but all were skipped (minified/vendored/declaration/test/foreign-source/hidden/symlinked/verified third-party) — nothing lintable.${verifiedNote}`
       : `No reviewable files (.js/.mjs/.cjs/.jsx/.ts/.tsx/.mts/.cts/.css/.scss/.less/.html) found in ${targetPath}`;
     fail(
       rdjson,
       message,
-      files.skipped.map((f) => path.relative(process.cwd(), f)),
+      [...files.skipped, ...verifiedInTarget].map((f) => path.relative(process.cwd(), f)),
     );
   }
 

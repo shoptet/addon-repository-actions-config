@@ -12,9 +12,21 @@
  *
  *   cd linter_review_tool && yarn update-third-party-hashes
  *
- * Output: { "libraries": ["jquery@3.7.1", …], "hashes": { "<sha256 hex>": <index> } },
- * sorted for a stable diff. A file published unchanged in several versions
- * maps to the newest one.
+ * Output: { "<sha256 hex>": "name@version", … }, one entry per line, sorted by
+ * library version and then hash, so adding a version is a block of added
+ * lines and the diff reads like code. A file published unchanged in several
+ * versions maps to the newest one. Before writing, the script prints a
+ * per-library summary against the committed file (versions and hashes added
+ * and removed), and it refuses to write when a library loses versions,
+ * unless `--allow-shrink` is passed.
+ *
+ * Left out on purpose (libraries.json):
+ * - prereleases (`-alpha`, `-beta`, `-rc`): not what a partner should ship;
+ * - `vulnerable` ranges: JavaScript files of a version with a known XSS or
+ *   prototype-pollution CVE are not listed, so a partner copy in src/ is linted
+ *   (and blocks) as before, instead of being labelled "verified"; CSS of such a
+ *   version is not affected and still verifies;
+ * - `deny`: exact versions never to trust (e.g. a compromised release).
  */
 
 const fs = require('fs');
@@ -64,17 +76,103 @@ async function mapLimit(items, limit, fn) {
   return results;
 }
 
+// Minimal semver for the `vulnerable` ranges: `<1.2.3`, `<=`, `>`, `>=`,
+// space-separated (AND) and `||` (OR). Prereleases are skipped before this.
+function compare(a, b) {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0) ? -1 : 1;
+  }
+  return 0;
+}
+
+function satisfies(version, range) {
+  return range.split('||').some((part) =>
+    part
+      .trim()
+      .split(/\s+/)
+      .every((condition) => {
+        const match = /^(<=|>=|<|>|=)?(\d+(?:\.\d+){0,2})$/.exec(condition);
+        if (!match) throw new Error(`unsupported range condition "${condition}"`);
+        const result = compare(version, match[2]);
+        return {
+          '<': result < 0,
+          '<=': result <= 0,
+          '>': result > 0,
+          '>=': result >= 0,
+          '=': result === 0,
+          undefined: result === 0,
+        }[match[1]];
+      }),
+  );
+}
+
+const JS_FILE = /\.m?js$/i;
+
+function libraryOf(nameAtVersion) {
+  return nameAtVersion.slice(0, nameAtVersion.lastIndexOf('@'));
+}
+
+function readCommitted() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(OUTPUT, 'utf8'));
+    // the earlier { libraries: […], hashes: { hash: index } } format
+    if (Array.isArray(parsed.libraries) && parsed.hashes) {
+      return Object.fromEntries(
+        Object.entries(parsed.hashes).map(([hash, index]) => [hash, parsed.libraries[index]]),
+      );
+    }
+    return parsed;
+  } catch {
+    return {};
+  }
+}
+
+/** Per-library versions and hashes, added and removed, against the committed list. */
+function summarize(before, after) {
+  const libraries = new Set([...Object.values(before), ...Object.values(after)].map(libraryOf));
+  const shrunk = [];
+  for (const library of [...libraries].sort()) {
+    const versionsOf = (list) =>
+      new Set(Object.values(list).filter((v) => libraryOf(v) === library));
+    const hashesOf = (list) =>
+      new Set(Object.keys(list).filter((hash) => libraryOf(list[hash]) === library));
+    const [vb, va, hb, ha] = [
+      versionsOf(before),
+      versionsOf(after),
+      hashesOf(before),
+      hashesOf(after),
+    ];
+    const addedVersions = [...va].filter((v) => !vb.has(v));
+    const removedVersions = [...vb].filter((v) => !va.has(v));
+    const addedHashes = [...ha].filter((h) => !hb.has(h)).length;
+    const removedHashes = [...hb].filter((h) => !ha.has(h)).length;
+    console.log(
+      `${library}: ${va.size} version(s) (+${addedVersions.length} −${removedVersions.length}), ` +
+        `${ha.size} hash(es) (+${addedHashes} −${removedHashes})` +
+        (removedVersions.length ? `; removed: ${removedVersions.sort().join(', ')}` : ''),
+    );
+    if (removedVersions.length) shrunk.push(library);
+  }
+  return shrunk;
+}
+
 async function main() {
+  const allowShrink = process.argv.includes('--allow-shrink');
   const { libraries } = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
   const byHash = new Map(); // hex → "name@version"
   for (const library of libraries) {
     const patterns = library.files.map((source) => new RegExp(source));
+    const deny = new Set(library.deny || []);
+    const vulnerable = library.vulnerable ? library.vulnerable.range : null;
     const meta = await getJson(`https://data.jsdelivr.com/v1/packages/npm/${library.npm}`);
     if (!Array.isArray(meta.versions) || meta.versions.length === 0) {
       throw new Error(`${library.npm}: jsDelivr lists no versions`);
     }
-    const versions = meta.versions.map((entry) => entry.version);
-    let count = 0;
+    const versions = meta.versions
+      .map((entry) => entry.version)
+      .filter((version) => !version.includes('-') && !deny.has(version));
     const listings = await mapLimit(versions, CONCURRENCY, (version) =>
       getJson(`https://data.jsdelivr.com/v1/packages/npm/${library.npm}@${version}?structure=flat`),
     );
@@ -84,28 +182,35 @@ async function main() {
       if (!Array.isArray(files)) {
         throw new Error(`${library.npm}@${version}: the jsDelivr listing has no file list`);
       }
+      const skipJs = vulnerable !== null && satisfies(version, vulnerable);
       for (const file of files) {
         if (!file.hash || !patterns.some((pattern) => pattern.test(file.name))) continue;
+        if (skipJs && JS_FILE.test(file.name)) continue;
         const hex = Buffer.from(file.hash, 'base64').toString('hex');
-        if (!byHash.has(hex)) {
-          byHash.set(hex, `${library.npm}@${version}`);
-          count += 1;
-        }
+        if (!byHash.has(hex)) byHash.set(hex, `${library.npm}@${version}`);
       }
     });
-    console.log(`${library.npm}: ${versions.length} version(s), ${count} file hash(es)`);
   }
-  const names = [...new Set(byHash.values())].sort();
-  const index = new Map(names.map((name, i) => [name, i]));
-  const hashes = {};
-  for (const hex of [...byHash.keys()].sort()) hashes[hex] = index.get(byHash.get(hex));
-  fs.writeFileSync(OUTPUT, `${JSON.stringify({ libraries: names, hashes }, null, 0)}\n`);
-  console.log(
-    `${byHash.size} hash(es), ${names.length} library version(s) → ${path.relative(process.cwd(), OUTPUT)}`,
+  const after = {};
+  const entries = [...byHash.entries()].sort(
+    ([ha, la], [hb, lb]) => la.localeCompare(lb, 'en', { numeric: true }) || ha.localeCompare(hb),
   );
+  for (const [hex, library] of entries) after[hex] = library;
+  const shrunk = summarize(readCommitted(), after);
+  if (shrunk.length && !allowShrink) {
+    throw new Error(
+      `${shrunk.join(', ')} would lose versions; nothing written. Check jsDelivr, or pass --allow-shrink if it is intended.`,
+    );
+  }
+  fs.writeFileSync(OUTPUT, `${JSON.stringify(after, null, 2)}\n`);
+  console.log(`${byHash.size} hash(es) → ${path.relative(process.cwd(), OUTPUT)}`);
 }
 
-main().catch((error) => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { satisfies };
