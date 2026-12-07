@@ -27,6 +27,10 @@
  *   (and blocks) as before, instead of being labelled "verified"; CSS of such a
  *   version is not affected and still verifies;
  * - `deny`: exact versions never to trust (e.g. a compromised release).
+ *
+ * The `vulnerable` ranges are checked against the GitHub Advisory Database on
+ * every run: an advisory that affects a listed version outside the configured
+ * range stops the run (`--ignore-advisories` overrides it).
  */
 
 const fs = require('fs');
@@ -131,13 +135,7 @@ function readCommitted(file = OUTPUT) {
     parsed = JSON.parse(text);
   } catch (error) {
     throw new Error(
-      `${OUTPUT} is not valid JSON (${error.message}); fix or restore it from git first`,
-    );
-  }
-  // the earlier { libraries: […], hashes: { hash: index } } format
-  if (Array.isArray(parsed.libraries) && parsed.hashes) {
-    return Object.fromEntries(
-      Object.entries(parsed.hashes).map(([hash, index]) => [hash, parsed.libraries[index]]),
+      `${file} is not valid JSON (${error.message}); fix or restore it from git first`,
     );
   }
   return parsed;
@@ -175,8 +173,81 @@ function summarize(before, after) {
   return shrunk;
 }
 
+// GitHub's advisory ranges (`>= 6.5.1, < 12.1.2`) in the matcher's syntax.
+// Prereleases are never listed, so a prerelease bound is moved to its stable
+// release: `< 4.0.0-beta.2` and `<= 4.0.0-rc.1` become `< 4.0.0`,
+// `>= 4.0.0-beta` and `> 4.0.0-beta` become `>= 4.0.0`, and `= 3.0.0-rc.1`
+// affects no stable version at all.
+function advisoryRange(range) {
+  return range
+    .split(',')
+    .map((part) => {
+      const match = /^(<=|>=|<|>|=)?\s*(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?$/.exec(part.trim());
+      if (!match) return part.trim();
+      const [, op = '=', base, pre] = match;
+      if (!pre) return `${op}${base}`;
+      if (op === '<' || op === '<=') return `<${base}`;
+      if (op === '>' || op === '>=') return `>=${base}`;
+      return '<0.0.0'; // `= x-pre`: no stable version
+    })
+    .join(' ');
+}
+
+/**
+ * The curated `vulnerable` ranges are checked against the GitHub Advisory
+ * Database (PR #33 review): every published version an advisory affects must
+ * be in the library's range, or the run refuses to write (unless
+ * --ignore-advisories). A version that is affected but listed would be
+ * labelled "verified" instead of being linted. An unreachable advisory API is
+ * a warning, not a failure: the committed ranges still apply.
+ */
+async function checkAdvisories(library, versions) {
+  let advisories;
+  try {
+    advisories = await getJson(
+      `https://api.github.com/advisories?ecosystem=npm&affects=${encodeURIComponent(library.npm)}&per_page=100`,
+    );
+  } catch (error) {
+    console.warn(`${library.npm}: advisories not checked (${error.message})`);
+    return [];
+  }
+  const configured = library.vulnerable ? library.vulnerable.range : null;
+  const problems = [];
+  for (const advisory of advisories || []) {
+    if (advisory.withdrawn_at) continue;
+    for (const vulnerability of advisory.vulnerabilities || []) {
+      if (!vulnerability.package || vulnerability.package.name !== library.npm) continue;
+      if (!vulnerability.vulnerable_version_range) continue;
+      const range = advisoryRange(vulnerability.vulnerable_version_range);
+      let affected;
+      try {
+        affected = versions.filter((version) => satisfies(version, range));
+      } catch (error) {
+        problems.push(
+          `${advisory.ghsa_id}: range "${vulnerability.vulnerable_version_range}" not understood`,
+        );
+        continue;
+      }
+      const uncovered = affected.filter(
+        (version) => configured === null || !satisfies(version, configured),
+      );
+      const id = [advisory.ghsa_id, advisory.cve_id].filter(Boolean).join(' / ');
+      console.log(
+        `  ${id} (${advisory.severity}) ${vulnerability.vulnerable_version_range}: ` +
+          (uncovered.length
+            ? `NOT covered by "${configured || 'no vulnerable range'}" for ${uncovered.length} version(s), e.g. ${uncovered.slice(0, 3).join(', ')}`
+            : 'covered'),
+      );
+      if (uncovered.length) problems.push(`${id} affects ${uncovered.length} listed version(s)`);
+    }
+  }
+  return problems;
+}
+
 async function main() {
   const allowShrink = process.argv.includes('--allow-shrink');
+  const ignoreAdvisories = process.argv.includes('--ignore-advisories');
+  const advisoryProblems = [];
   const { libraries } = JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
   const byHash = new Map(); // hex → "name@version"
   for (const library of libraries) {
@@ -190,6 +261,10 @@ async function main() {
     const versions = meta.versions
       .map((entry) => entry.version)
       .filter((version) => !version.includes('-') && !deny.has(version));
+    console.log(`${library.npm}: advisories`);
+    for (const problem of await checkAdvisories(library, versions)) {
+      advisoryProblems.push(`${library.npm}: ${problem}`);
+    }
     const listings = await mapLimit(versions, CONCURRENCY, (version) =>
       getJson(`https://data.jsdelivr.com/v1/packages/npm/${library.npm}@${version}?structure=flat`),
     );
@@ -213,6 +288,11 @@ async function main() {
     ([ha, la], [hb, lb]) => la.localeCompare(lb, 'en', { numeric: true }) || ha.localeCompare(hb),
   );
   for (const [hex, library] of entries) after[hex] = library;
+  if (advisoryProblems.length && !ignoreAdvisories) {
+    throw new Error(
+      `the vulnerable ranges in libraries.json miss advisories; nothing written:\n  ${advisoryProblems.join('\n  ')}\nWiden the ranges, or pass --ignore-advisories if a miss is intended.`,
+    );
+  }
   const shrunk = summarize(readCommitted(), after);
   if (shrunk.length && !allowShrink) {
     throw new Error(
@@ -230,4 +310,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { satisfies, summarize, readCommitted };
+module.exports = { satisfies, summarize, readCommitted, advisoryRange };

@@ -1,5 +1,5 @@
 {
-  "$comment": "Curated list of third-party libraries whose published bundle files the gate recognises by content (CZ3TDR1-988). `files` are regular expressions over the file's path inside the npm package; every published non-prerelease version is hashed. `vulnerable.range`: versions with a known XSS / prototype-pollution CVE whose JavaScript files are NOT listed, so a partner copy is linted as before (CSS still verifies). `deny`: exact versions never to list. Regenerate third-party/hashes.json with `yarn update-third-party-hashes` and review the diff like code. Add a library only when partner repos actually vendor it.",
+  "$comment": "Curated list of third-party libraries whose published bundle files the gate recognises by content (CZ3TDR1-988). `files` are regular expressions over the file's path inside the npm package; every published non-prerelease version is hashed. `vulnerable.range`: versions with a known XSS / prototype-pollution advisory whose JavaScript files are NOT listed, so a partner copy is linted as before (CSS still verifies); the generator checks these ranges against the GitHub Advisory Database. `deny`: exact versions never to list. Regenerate third-party/hashes.json with `yarn update-third-party-hashes` and review the diff like code. Add a library only when partner repos actually vendor it.",
   "libraries": [
     {
       "npm": "jquery",
@@ -64,8 +64,8 @@
         "^/swiper(\\.min)?\\.css$"
       ],
       "vulnerable": {
-        "range": "<6.5.1",
-        "reason": "CVE-2021-23370 (prototype pollution)"
+        "range": "<12.1.2",
+        "reason": "CVE-2021-23370 (< 6.5.1), CVE-2026-27212 / GHSA-hmx5-qpq5-p643 (>= 6.5.1 < 12.1.2) (prototype pollution)"
       }
     },
     {
@@ -76,7 +76,7 @@
       ],
       "vulnerable": {
         "range": "<5.0.0",
-        "reason": "CVE-2019-8331, CVE-2018-14040, CVE-2018-14042 (XSS in tooltip/collapse, < 3.4.1 and 4.0.0-4.3.0), CVE-2024-6484 (3.x carousel XSS), CVE-2024-6531 (4.x carousel XSS); 3.x and 4.x are end of life"
+        "reason": "CVE-2019-8331, CVE-2018-14040, CVE-2018-14042 (XSS in tooltip/collapse, < 3.4.1 and 4.0.0-4.3.0), CVE-2024-6484 (3.x carousel XSS), CVE-2024-6531 (4.x carousel XSS), CVE-2024-6485 and CVE-2025-1647 (3.4.1, no fix); 3.x and 4.x are end of life"
       }
     }
   ]

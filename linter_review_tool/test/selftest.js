@@ -886,7 +886,15 @@ fs.rmSync(jsxErrTmp, { recursive: true, force: true });
   const noVulnerableJquery = versions
     .filter((entry) => libraryOf(entry) === 'jquery')
     .every((entry) => !satisfies(versionOf(entry), jquery.vulnerable.range));
+  const { advisoryRange } = require('../scripts/update-third-party-hashes');
+  const advisoryRangesWork =
+    advisoryRange('>= 6.5.1, < 12.1.2') === '>=6.5.1 <12.1.2' &&
+    advisoryRange('< 4.0.0-beta.2') === '<4.0.0' &&
+    advisoryRange('>= 4.0.0-beta, < 4.0.0-beta.2') === '>=4.0.0 <4.0.0' &&
+    advisoryRange('= 3.0.0-rc.1') === '<0.0.0' &&
+    satisfies('11.1.4', advisoryRange('>= 6.5.1, < 12.1.2'));
   const rangesWork =
+    advisoryRangesWork &&
     satisfies('3.4.1', '<3.5.0') &&
     !satisfies('3.5.0', '<3.5.0') &&
     satisfies('4.2.0', '<3.4.1 || >=4.0.0 <4.3.1') &&

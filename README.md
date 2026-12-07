@@ -96,31 +96,37 @@ assigned (submitted reviews count), and — post-merge — audits WHO merged
   tooling in a subdirectory with a name the list does not know is linted
   (non-blocking), and a backup copy of old code (`backup/`) is linted like
   source.
-- *Verified third-party libraries are not linted.* A JS or CSS file, in `src/`
-  or outside it, whose **content** (SHA-256) is a bundle file published by one
-  of the libraries in `linter_review_tool/third-party/libraries.json` (jQuery,
-  jQuery UI, slick, fancybox, embla-carousel, Splide, Swiper, Bootstrap —
-  every published non-prerelease version) is skipped and listed in the Summary
-  as "third-party, verified: <library>@<version>". By content, not by name: a
-  renamed file still verifies (`fancybox-3.5.7.css` is
+- *Verified third-party libraries are not linted.* A JS or CSS file, in
+  `src/` or outside it, whose **content** (SHA-256) is a bundle file published
+  by one of the libraries in `linter_review_tool/third-party/libraries.json`
+  (jQuery, jQuery UI, slick, fancybox, embla-carousel, Splide, Swiper,
+  Bootstrap — every published non-prerelease version) is skipped and listed in
+  the Summary as "third-party, verified: <library>@<version>". By content, not
+  by name: a renamed file still verifies (`fancybox-3.5.7.css` is
   `@fancyapps/fancybox@3.5.7`), and a modified copy — a changed line, an added
-  banner, a wrapper — does not, so it is linted. **Versions with a known XSS
-  or prototype-pollution CVE are not verified:** the JavaScript files of
-  jQuery < 3.5.0, jQuery UI < 1.13.2, Bootstrap < 5 and Swiper < 6.5.1 are
-  left out of the list (their CSS still verifies), so a partner copy is linted
-  — and blocks in `src/` — exactly as without verification, instead of being
-  labelled "verified". The known hashes are committed in
-  `third-party/hashes.json` (one `hash → library@version` entry per line), so
-  the check is deterministic, needs no network and sends nothing out of CI;
-  only libraries in the reviewed list count, so a partner cannot make their
-  own code "verify" by publishing it. The list is regenerated with `yarn
-  update-third-party-hashes` in `linter_review_tool/` (the only step that
-  talks to jsDelivr): it prints the versions and hashes added and removed per
-  library, refuses to write when a library would lose a version or a hash
-  unless `--allow-shrink` is passed, and the diff is reviewed like code. Add a
-  library only when partner repos vendor it. `SHOPTET_LINT_THIRD_PARTY=off`
-  turns verification off for local and tool-level runs; an unreadable list
-  warns and lints everything.
+  banner, a wrapper — does not, so it is linted. **Versions with a known XSS or
+  prototype-pollution advisory are not verified:** the JavaScript files of
+  jQuery < 3.5.0, jQuery UI < 1.13.2, Bootstrap < 5 and Swiper < 12.1.2 are
+  left out of the list (their CSS still verifies), so an unminified partner
+  copy is linted — and blocks in `src/` — exactly as without verification,
+  instead of being labelled "verified". A minified copy (`*.min.js`) is
+  skipped by name before verification, as it always was. The known hashes are
+  committed in `third-party/hashes.json` (one `hash → library@version` entry
+  per line), so the check is deterministic, needs no network and sends
+  nothing out of CI; only libraries in the reviewed list count, so a partner
+  cannot make their own code "verify" by publishing it. The list is
+  regenerated with `yarn update-third-party-hashes` in `linter_review_tool/`
+  (the only step that talks to the network): it checks the `vulnerable`
+  ranges against the GitHub Advisory Database and stops when an advisory
+  affects a listed version outside them, prints the versions and hashes added
+  and removed per library, refuses to write when a library would lose a
+  version or a hash unless `--allow-shrink` is passed, and the diff is
+  reviewed like code. Add a library only when partner repos vendor it.
+  `SHOPTET_LINT_THIRD_PARTY=off` turns verification off for local and
+  tool-level runs only: a partner or a caller of the reusable workflow cannot
+  set it (the caller's `env` does not reach the lint step), so in the PR gate
+  it can be turned off only by changing `checks.workflow.yml` in this
+  repository. An unreadable list warns and lints everything.
 - *Non-PR callers gate on the whole `src/`, not changed lines.* When the
   workflow is triggered by something other than a pull_request event (push,
   schedule, dispatch), the fail-safe gate runs the linter over all of `src/` —
