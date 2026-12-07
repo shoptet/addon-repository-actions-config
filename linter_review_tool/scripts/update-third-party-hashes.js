@@ -30,7 +30,9 @@
  *
  * The `vulnerable` ranges are checked against the GitHub Advisory Database on
  * every run: an advisory that affects a listed version outside the configured
- * range stops the run (`--ignore-advisories` overrides it).
+ * range, or an advisory API that cannot be read, stops the run
+ * (`--ignore-advisories` overrides it). Set GITHUB_TOKEN to lift GitHub's
+ * unauthenticated rate limit.
  */
 
 const fs = require('fs');
@@ -46,10 +48,20 @@ const CONCURRENCY = 6;
 // because a library in `src/` verified by that version's hashes would then
 // produce a blocker. A 4xx other than 429 is not retried, since asking again
 // gives the same answer.
+// GITHUB_TOKEN (or GH_TOKEN), when set, authenticates the advisory requests:
+// GitHub's unauthenticated limit is 60 requests an hour and answers 403 once
+// it is used up. jsDelivr gets no token.
+function headersFor(url) {
+  const headers = { 'user-agent': 'shoptet-addon-lint-hashes' };
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  if (token && url.startsWith('https://api.github.com/')) headers.authorization = `Bearer ${token}`;
+  return headers;
+}
+
 async function getJson(url, attempt = 0) {
   let response;
   try {
-    response = await fetch(url, { headers: { 'user-agent': 'shoptet-addon-lint-hashes' } });
+    response = await fetch(url, { headers: headersFor(url) });
     if (response.ok) return await response.json();
   } catch (error) {
     return retry(url, attempt, error.message);
@@ -198,8 +210,11 @@ function advisoryRange(range) {
  * Database (PR #33 review): every published version an advisory affects must
  * be in the library's range, or the run refuses to write (unless
  * --ignore-advisories). A version that is affected but listed would be
- * labelled "verified" instead of being linted. An unreachable advisory API is
- * a warning, not a failure: the committed ranges still apply.
+ * labelled "verified" instead of being linted. An advisory API that cannot
+ * be read (no network, a 403 rate limit) is a problem too, like every other
+ * failure of this script: the run stops unless --ignore-advisories is passed,
+ * so a list is never written with its ranges unchecked by accident (Roman on
+ * #33).
  */
 async function checkAdvisories(library, versions) {
   let advisories;
@@ -208,8 +223,9 @@ async function checkAdvisories(library, versions) {
       `https://api.github.com/advisories?ecosystem=npm&affects=${encodeURIComponent(library.npm)}&per_page=100`,
     );
   } catch (error) {
-    console.warn(`${library.npm}: advisories not checked (${error.message})`);
-    return [];
+    const message = `advisories could not be read (${error.message}); set GITHUB_TOKEN if it is a rate limit`;
+    console.warn(`  ${message}`);
+    return [message];
   }
   const configured = library.vulnerable ? library.vulnerable.range : null;
   const problems = [];
@@ -290,7 +306,7 @@ async function main() {
   for (const [hex, library] of entries) after[hex] = library;
   if (advisoryProblems.length && !ignoreAdvisories) {
     throw new Error(
-      `the vulnerable ranges in libraries.json miss advisories; nothing written:\n  ${advisoryProblems.join('\n  ')}\nWiden the ranges, or pass --ignore-advisories if a miss is intended.`,
+      `the vulnerable ranges in libraries.json could not be checked against the advisories, or miss some; nothing written:\n  ${advisoryProblems.join('\n  ')}\nWiden the ranges, set GITHUB_TOKEN for a rate limit, or pass --ignore-advisories if it is intended.`,
     );
   }
   const shrunk = summarize(readCommitted(), after);
@@ -310,4 +326,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { satisfies, summarize, readCommitted, advisoryRange };
+module.exports = { satisfies, summarize, readCommitted, advisoryRange, checkAdvisories };

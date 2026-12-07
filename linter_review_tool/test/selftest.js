@@ -973,6 +973,34 @@ fs.rmSync(jsxErrTmp, { recursive: true, force: true });
     );
   }
 }
+// An advisory API that cannot be read (here: GitHub's 403 rate limit) is a
+// problem that stops the generator, not a warning it writes past (Roman on
+// #33). Run in a child process: the check is asynchronous.
+{
+  const probe = `
+    global.fetch = async () => ({ ok: false, status: 403, json: async () => ({}) });
+    const { checkAdvisories } = require(${JSON.stringify(path.join(ROOT, 'scripts', 'update-third-party-hashes.js'))});
+    console.warn = () => {};
+    checkAdvisories({ npm: 'swiper', vulnerable: { range: '<12.1.2' } }, ['11.1.4']).then((problems) =>
+      process.stdout.write(JSON.stringify(problems)),
+    );
+  `;
+  let problems = null;
+  try {
+    problems = JSON.parse(execFileSync(process.execPath, ['-e', probe], { encoding: 'utf8' }));
+  } catch (e) {
+    /* handled below */
+  }
+  if (
+    Array.isArray(problems) &&
+    problems.length === 1 &&
+    /could not be read.*403/.test(problems[0])
+  ) {
+    pass('hash generator: an unreadable advisory API stops the run');
+  } else {
+    fail(`hash generator advisory failure not reported: ${JSON.stringify(problems)}`);
+  }
+}
 {
   const { summaryOnlyDigest, summaryOnlyIdentity } = require('../lib/reconcile-utils');
   const at = (line, message = 'eval can be harmful.') => ({
