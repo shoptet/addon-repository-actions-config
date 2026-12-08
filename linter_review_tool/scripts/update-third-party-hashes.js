@@ -223,7 +223,16 @@ async function checkAdvisories(library, versions) {
       `https://api.github.com/advisories?ecosystem=npm&affects=${encodeURIComponent(library.npm)}&per_page=100`,
     );
   } catch (error) {
-    const message = `advisories could not be read (${error.message}); set GITHUB_TOKEN if it is a rate limit`;
+    // A hint that points the right way: with no token, a 403 is the
+    // unauthenticated rate limit; with a token, a 401 or 403 means the token
+    // itself is wrong (Roman on #33).
+    const hasToken = Boolean(process.env.GITHUB_TOKEN || process.env.GH_TOKEN);
+    const hint = hasToken
+      ? 'check GITHUB_TOKEN (rejected or without access)'
+      : 'set GITHUB_TOKEN if it is the unauthenticated rate limit';
+    const message = /HTTP 40[13]\b/.test(error.message)
+      ? `advisories could not be read (${error.message}); ${hint}`
+      : `advisories could not be read (${error.message})`;
     console.warn(`  ${message}`);
     return [message];
   }

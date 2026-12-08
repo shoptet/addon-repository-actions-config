@@ -973,17 +973,25 @@ fs.rmSync(jsxErrTmp, { recursive: true, force: true });
     );
   }
 }
-// An advisory API that cannot be read (here: GitHub's 403 rate limit) is a
-// problem that stops the generator, not a warning it writes past (Roman on
-// #33). Run in a child process: the check is asynchronous.
+// An advisory API that cannot be read (GitHub's 403 rate limit without a
+// token, a 401 with a rejected one) is a problem that stops the generator, not
+// a warning it writes past, and its hint points the right way (Roman on #33).
+// Run in a child process: the check is asynchronous.
 {
   const probe = `
     global.fetch = async () => ({ ok: false, status: 403, json: async () => ({}) });
     const { checkAdvisories } = require(${JSON.stringify(path.join(ROOT, 'scripts', 'update-third-party-hashes.js'))});
     console.warn = () => {};
-    checkAdvisories({ npm: 'swiper', vulnerable: { range: '<12.1.2' } }, ['11.1.4']).then((problems) =>
-      process.stdout.write(JSON.stringify(problems)),
-    );
+    const lib = { npm: 'swiper', vulnerable: { range: '<12.1.2' } };
+    (async () => {
+      delete process.env.GITHUB_TOKEN;
+      delete process.env.GH_TOKEN;
+      const withoutToken = await checkAdvisories(lib, ['11.1.4']);
+      process.env.GITHUB_TOKEN = 'invalid';
+      global.fetch = async () => ({ ok: false, status: 401, json: async () => ({}) });
+      const withToken = await checkAdvisories(lib, ['11.1.4']);
+      process.stdout.write(JSON.stringify([...withoutToken, ...withToken]));
+    })();
   `;
   let problems = null;
   try {
@@ -993,10 +1001,13 @@ fs.rmSync(jsxErrTmp, { recursive: true, force: true });
   }
   if (
     Array.isArray(problems) &&
-    problems.length === 1 &&
-    /could not be read.*403/.test(problems[0])
+    problems.length === 2 &&
+    /could not be read.*403.*set GITHUB_TOKEN/.test(problems[0]) &&
+    /could not be read.*401.*check GITHUB_TOKEN/.test(problems[1])
   ) {
-    pass('hash generator: an unreadable advisory API stops the run');
+    pass(
+      'hash generator: an unreadable advisory API stops the run, with a hint for a missing or a rejected token',
+    );
   } else {
     fail(`hash generator advisory failure not reported: ${JSON.stringify(problems)}`);
   }
