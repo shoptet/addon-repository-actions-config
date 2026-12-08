@@ -392,24 +392,36 @@ async function main() {
     repoRootArg && stats.isDirectory()
       ? await gatherOutside(path.resolve(process.cwd(), repoRootArg), targetPath, excludes)
       : { js: [], styles: [], html: [] };
-  // Verified third-party files are skipped OUTSIDE the target only, and
-  // listed: the verdict on the target (src/) never depends on the lookup or on
-  // an external service (PR #32 review, P1/P2).
-  const verified = await verifyThirdParty([...outsideAll.js, ...outsideAll.styles]);
-  const files = gathered;
+  // Verified third-party files are skipped in both scopes, and listed. The
+  // check reads the committed hash list (no network), so the verdict on the
+  // same commit is always the same (CZ3TDR1-988).
+  const verified = verifyThirdParty([
+    ...gathered.js,
+    ...gathered.styles,
+    ...outsideAll.js,
+    ...outsideAll.styles,
+  ]);
+  const files = withoutThirdParty(gathered, verified);
   const outside = withoutThirdParty(outsideAll, verified);
 
   const total = files.js.length + files.styles.length + files.html.length;
   if (total === 0) {
     // Fail closed either way — but say WHY: "all candidates skipped" is a very
     // different situation from "nothing matched at all".
-    const message = files.skipped.length
-      ? `${files.skipped.length} candidate file(s) found in ${targetPath}, but all were skipped (minified/vendored/declaration/test/foreign-source/hidden/symlinked) — nothing lintable.`
+    // Verified third-party files count as skipped here, and are named: a
+    // target holding only library files has nothing of the partner's to lint.
+    const verifiedInTarget = [...gathered.js, ...gathered.styles].filter((f) => verified.has(f));
+    const skippedCount = files.skipped.length + verifiedInTarget.length;
+    const verifiedNote = verifiedInTarget.length
+      ? ` ${verifiedInTarget.length} verified third-party file(s): ${verifiedInTarget.map((f) => `${path.relative(process.cwd(), f)} (${verified.get(f)})`).join(', ')}.`
+      : '';
+    const message = skippedCount
+      ? `${skippedCount} candidate file(s) found in ${targetPath}, but all were skipped (minified/vendored/declaration/test/foreign-source/hidden/symlinked/verified third-party) — nothing lintable.${verifiedNote}`
       : `No reviewable files (.js/.mjs/.cjs/.jsx/.ts/.tsx/.mts/.cts/.css/.scss/.less/.html) found in ${targetPath}`;
     fail(
       rdjson,
       message,
-      files.skipped.map((f) => path.relative(process.cwd(), f)),
+      [...files.skipped, ...verifiedInTarget].map((f) => path.relative(process.cwd(), f)),
     );
   }
 

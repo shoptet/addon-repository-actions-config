@@ -7,7 +7,8 @@
     "test": "node test/selftest.js && node test/rule-equality.js && node test/conformance.js",
     "test:selftest": "node test/selftest.js",
     "test:rule-equality": "node test/rule-equality.js",
-    "test:conformance": "node test/conformance.js"
+    "test:conformance": "node test/conformance.js",
+    "update-third-party-hashes": "node scripts/update-third-party-hashes.js"
   },
   "keywords": [
     "shoptet",

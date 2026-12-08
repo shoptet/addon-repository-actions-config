@@ -96,30 +96,39 @@ assigned (submitted reviews count), and — post-merge — audits WHO merged
   tooling in a subdirectory with a name the list does not know is linted
   (non-blocking), and a backup copy of old code (`backup/`) is linted like
   source.
-- *Verified third-party libraries outside `src/` are not linted.* A JS or CSS
-  file of at least 1 KiB **outside** `src/` whose **content** (SHA-256) is a
-  file published by a library on jsDelivr (npm or GitHub) with at least 1
-  million jsDelivr hits in the last month is skipped and listed in the Summary
+- *Verified third-party libraries are not linted.* A JS or CSS file, in `src/`
+  or outside it, whose **content** (SHA-256) is a bundle file published by one
+  of the libraries in `linter_review_tool/third-party/libraries.json` (jQuery,
+  jQuery UI, slick, fancybox, embla-carousel, Splide, Swiper, Bootstrap —
+  every published non-prerelease version) is skipped and listed in the Summary
   as "third-party, verified: <library>@<version>". By content, not by name: a
-  renamed file still verifies, and a modified copy — a changed line, an added
-  banner, a wrapper — does not, so it is linted. The popularity bar makes it
-  costly, not impossible, to publish one's own code to escape the gate (1 M
-  hits a month is about 23 requests a minute, and an account other than
-  `GITHUB_REPOSITORY_OWNER` passes the own-account check), and a match from
-  the partner's own GitHub account never verifies. Acceptable while findings
-  outside `src/` do not block; before they do, a committed hash list replaces
-  the lookup (CZ3TDR1-988). **Inside `src/` nothing is verified**: the gate's
-  verdict never depends on this lookup or on an external service, so a
-  vendored library in `src/` is linted (and may block) exactly as before.
-  **Data flow:** the SHA-256 of each candidate file outside `src/` — never its
-  content — is sent from the CI runner to `data.jsdelivr.com`.
-  `SHOPTET_LINT_THIRD_PARTY=off` turns it off for local and tool-level runs
-  only: a partner or a caller of the reusable workflow cannot set it (the
-  caller's `env` does not reach the lint step), so in the PR gate it can be
-  turned off only by changing `checks.workflow.yml` in this repository.
-  Bounded: at most 300 lookups, a 20 s budget per run and a stop after 3
-  failed requests in a row; anything unanswered stays unverified and is linted
-  (non-blocking).
+  renamed file still verifies (`fancybox-3.5.7.css` is
+  `@fancyapps/fancybox@3.5.7`), and a modified copy — a changed line, an added
+  banner, a wrapper — does not, so it is linted. **Versions with a known XSS
+  or prototype-pollution advisory are not verified:** the JavaScript files of
+  jQuery < 3.5.0, jQuery UI < 1.13.2, Bootstrap < 5 and Swiper < 12.1.2 are
+  left out of the list (their CSS still verifies), so an unminified partner
+  copy is linted — and blocks in `src/` — exactly as without verification,
+  instead of being labelled "verified". A minified copy (`*.min.js`) is
+  skipped by name before verification, as it always was. The known hashes are
+  committed in `third-party/hashes.json` (one `hash → library@version` entry
+  per line), so the check is deterministic, needs no network and sends nothing
+  out of CI; only libraries in the reviewed list count, so a partner cannot
+  make their own code "verify" by publishing it. The list is regenerated with
+  `yarn update-third-party-hashes` in `linter_review_tool/` (the only step
+  that talks to the network): it checks the `vulnerable` ranges against the
+  GitHub Advisory Database and stops when an advisory affects a listed version
+  outside them, or when the advisories cannot be read (set `GITHUB_TOKEN` to
+  lift GitHub's unauthenticated rate limit; `--ignore-advisories` overrides
+  both), prints the versions and hashes added and removed per library, refuses
+  to write when a library would lose a version or a hash unless
+  `--allow-shrink` is passed, and the diff is reviewed like code. Add a
+  library only when partner repos vendor it. `SHOPTET_LINT_THIRD_PARTY=off`
+  turns verification off for local and tool-level runs only: a partner or a
+  caller of the reusable workflow cannot set it (the caller's `env` does not
+  reach the lint step), so in the PR gate it can be turned off only by
+  changing `checks.workflow.yml` in this repository. An unreadable list warns
+  and lints everything.
 - *Non-PR callers gate on the whole `src/`, not changed lines.* When the
   workflow is triggered by something other than a pull_request event (push,
   schedule, dispatch), the fail-safe gate runs the linter over all of `src/` —

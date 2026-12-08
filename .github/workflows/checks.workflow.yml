@@ -128,7 +128,7 @@ jobs:
         # during the rollout (CZ3TDR1-937); this tool's own checkout is excluded.
         # Only on pull_request events: elsewhere the reconcile step is skipped
         # and the fail-safe gate below lints src/ itself, so linting outside
-        # src/ (and the jsDelivr lookup) would be wasted.
+        # src/ would be wasted.
         run: node review-tool/linter_review_tool/review.js src --rdjson ${{ github.event.pull_request && '--repo-root=. --exclude=review-tool' || '' }} > review-findings.json
 
       # Reconciled inline PR review comments + gate (GITHUB_TOKEN).
