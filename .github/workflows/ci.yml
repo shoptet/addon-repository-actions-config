@@ -50,3 +50,8 @@ jobs:
 
       - name: Run checks workflow script tests
         run: bash tests/test-checks-workflow-scripts.sh
+
+      # regression.yml runs this too, but a change to that file could switch its
+      # own tests off; this workflow has no path filter and no job conditions
+      - name: Test the regression gate wiring
+        run: node tests/test-gate-wiring.js

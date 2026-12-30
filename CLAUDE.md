@@ -58,7 +58,21 @@ parse) rather than duplicating them, so the tests always exercise exactly what t
 If you rename a step or job referenced by `grab.call(...)` in either test script, update the
 corresponding name there too — it aborts loudly otherwise.
 
-CI (`.github/workflows/ci.yml`) runs `actionlint`, then both `tests/test-*.sh` scripts.
+Regression suite — real installs and builds, needs npm, yarn, corepack and registry access
+(see README "Regression suite"):
+
+```bash
+node tests/test-build-regression.js          # build job of default.workflow.yml against tests/fixtures/build/
+node tests/test-review-gate.js               # review job of checks.workflow.yml against tests/fixtures/review/
+node tests/test-gate-wiring.js               # regression.yml: drift, change detection, gate verdict (no installs)
+```
+
+CI (`.github/workflows/regression.yml`) mirrors the build job's steps; bumping an action or
+changing a step, key or action input of the build or review job means updating the suite
+(`tests/lib/job-shapes.js`) in the same change.
+
+CI (`.github/workflows/ci.yml`) runs `actionlint`, then both `tests/test-*.sh` scripts and
+`tests/test-gate-wiring.js`.
 `.github/workflows/selftest.yml` runs the linter's own `yarn test` (selftest + rule-equality +
 conformance, as of A3) whenever `linter_review_tool/**`, `packages/**` or `checks.workflow.yml`
 changes.

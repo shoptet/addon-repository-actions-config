@@ -1,0 +1,52 @@
+{
+  "$comment": "Machine-checked spec of the review-gate suite (tests/test-review-gate.js). Every directory in cases/ needs an entry here and every entry needs a directory. `blockers` and `recommendations` are the exact rule ids reported on the lines the head commit changed; `comments` are exactly the inline comments posted (path:line rule); `summaryOnly` are the findings outside src/, which appear in the Summary without a comment; `offDiff` are rule ids the linter finds in the repository that the gate must ignore because the head commit did not touch those lines.",
+  "clean": {
+    "blockers": [],
+    "recommendations": [],
+    "offDiff": [],
+    "comments": [],
+    "summaryOnly": []
+  },
+  "outside-src": {
+    "blockers": [],
+    "recommendations": [
+      "no-console"
+    ],
+    "comments": [],
+    "summaryOnly": [
+      "widgets/promo.js:2 no-console"
+    ],
+    "offDiff": []
+  },
+  "preexisting-violation": {
+    "blockers": [],
+    "recommendations": [],
+    "offDiff": [
+      "no-console"
+    ],
+    "comments": [],
+    "summaryOnly": []
+  },
+  "violations": {
+    "blockers": [
+      "a11y/img-alt",
+      "color-no-invalid-hex",
+      "no-console",
+      "no-debugger",
+      "shoptet/no-core-overwrite"
+    ],
+    "recommendations": [
+      "shoptet/prefer-fetch"
+    ],
+    "offDiff": [],
+    "comments": [
+      "src/footer/banner.html:2 a11y/img-alt",
+      "src/header/script.js:19 no-console",
+      "src/header/script.js:20 no-debugger",
+      "src/header/script.js:21 shoptet/prefer-fetch",
+      "src/header/script.js:26 shoptet/no-core-overwrite",
+      "src/header/style.less:10 color-no-invalid-hex"
+    ],
+    "summaryOnly": []
+  }
+}

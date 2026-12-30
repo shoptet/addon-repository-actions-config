@@ -1,0 +1,50 @@
+name: Sandbox end-to-end
+# On demand only, and deliberately not a gate: it depends on repositories outside
+# this organisation and on a personal token. It drives their real workflow runs
+# (tests/sandbox-e2e.sh), so it tests the refs their callers pin — normally main.
+on:
+  workflow_dispatch:
+    inputs:
+      sandbox_repo:
+        description: Addon repository that calls default.workflow.yml
+        default: roman-talas-snowly-code/addon-ci-sandbox
+      sandbox_ref:
+        description: Branch of the sandbox repository to build
+        default: main
+      sandbox_workflow:
+        description: Caller workflow file in the sandbox repository (needs workflow_dispatch)
+        default: shoptetAddon.workflow.yml
+      fixture_repo:
+        description: Addon repository that calls checks.workflow.yml
+        default: roman-talas-snowly-code/addon-review-fixture
+      fixture_branch:
+        description: Branch with an open pull request that violates the rules
+        default: feature/reviews-rocket-2
+
+permissions:
+  contents: read
+
+concurrency:
+  # never cancel: an interrupted run could leave the fixture pull request closed
+  group: sandbox-e2e
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: Sandbox repositories
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Run the sandbox repositories
+        env:
+          GH_TOKEN: ${{ secrets.SANDBOX_E2E_TOKEN }}
+          SANDBOX_REPO: ${{ inputs.sandbox_repo }}
+          SANDBOX_REF: ${{ inputs.sandbox_ref }}
+          SANDBOX_WORKFLOW: ${{ inputs.sandbox_workflow }}
+          FIXTURE_REPO: ${{ inputs.fixture_repo }}
+          FIXTURE_BRANCH: ${{ inputs.fixture_branch }}
+        run: bash tests/sandbox-e2e.sh

@@ -1,0 +1,9 @@
+{
+  "compare": "markers",
+  "files": {
+    "scripts.footer.min.js": ["src/footer/script.js"],
+    "scripts.header.min.js": ["src/header/script.js"],
+    "styles.footer.min.css": ["src/footer/style.less"],
+    "styles.header.min.css": ["src/header/style.less"]
+  }
+}
