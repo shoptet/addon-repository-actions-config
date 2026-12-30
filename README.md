@@ -413,6 +413,70 @@ addon PRs against the FE rules catalog. Install/run instructions →
 superseded was removed together with the introduction of
 `linter_review_tool/`.)
 
+## Regression suite
+
+Partners run the build and the PR gate from `@main`, so `regression.yml` runs
+both for real on pull requests and pushes to `main` that touch the reusable
+workflows, `tests/`, `linter_review_tool/`, `packages/` or the root
+`package.json`/`yarn.lock`. It needs no secrets.
+
+- **Build** (`default.workflow.yml`): the addons in `tests/fixtures/build/` are
+  installed and built with npm, Yarn and pnpm, pinned and unpinned, plus one with
+  real webpack dependencies. The artifact is uploaded, downloaded again and
+  compared with the sources; a broken addon must produce none.
+- **PR gate** (`checks.workflow.yml`, `review` job): the review tool is installed
+  from your working copy and run against the two-commit addons in
+  `tests/fixtures/review/`. `expected.json` there lists the exact rules each case
+  must fail on — update it deliberately when rule behaviour changes.
+
+It fails when the build fails or the artifact differs, when the gate blocks a
+clean addon or reports a different rule set or different comments, and when the
+workflow under test no longer has the shape the suite emulates.
+`tests/lib/job-shapes.js` lists every key of the two tested jobs and their steps:
+a new, removed or renamed one (`continue-on-error`, `if`, `env`, an action
+input, …) fails, as does a change of a pinned value — among them the conditions,
+the checkout inputs (the review tool's `ref: main` above all), the setup-node
+cache settings and `if-no-files-found`. Scripts, the artifact's name, path,
+compression and retention, the review job's Node version and concurrency are not
+pinned there: the suite runs what the YAML says, or they do not affect it. An
+action version bump must be repeated in `regression.yml` (for `github-script`,
+in `job-shapes.js`). Update these in the same change as the workflow.
+
+Run it locally (node, ruby, git, npm, Yarn, corepack and registry access):
+
+```bash
+node tests/test-build-regression.js   # optionally: builds | pins | rejected-pins | failures
+node tests/test-review-gate.js
+node tests/test-gate-wiring.js       # regression.yml itself; seconds, installs nothing
+```
+
+The build suite keeps global installs, corepack shims and caches in a temporary
+directory, and uses your local Node in place of `setup-node`.
+
+**Branch protection: require both `Regression gate` and `Detect relevant
+changes`.** Both report on every pull request; when nothing above changed, the
+other jobs are skipped and the gate passes.
+
+`tests/test-gate-wiring.js` tests what decides that — the `changes` and `gate`
+jobs, the build matrix and the assertions of the broken build. It runs in
+`changes` before anything is decided, and again in `ci.yml` (job `Workflow script
+tests`), which a change to `regression.yml` cannot switch off. That leaves two
+gaps, so **a change to `regression.yml` or `ci.yml` needs human review**, green
+checks or not:
+
+- A rewrite of the `changes` job that disables its own tests keeps both required
+  checks green. Only `Workflow script tests` goes red, and it blocks a merge only
+  if it is required as well.
+- A pull request that rewrites both `regression.yml` and `ci.yml` can pass
+  everything.
+
+**On demand:** the *Sandbox end-to-end* workflow (`sandbox-e2e.yml`,
+`workflow_dispatch` only) builds the sandbox addon repository and re-runs the
+gate on the review fixture's pull request (it closes and reopens it). It tests
+the ref those repositories pin, not your branch. It needs the repository secret
+`SANDBOX_E2E_TOKEN`: a token for both sandbox repositories with read/write
+access to Actions and pull requests and read access to contents.
+
 ## Shared rule packages
 
 The rules `checks.workflow.yml`'s linter runs (and the ones the separate

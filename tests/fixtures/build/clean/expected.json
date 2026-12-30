@@ -1,0 +1,10 @@
+{
+  "$comment": "The exact file set of the artifact and the repository files each entry is built from. compare: 'bytes' = the output equals the concatenated sources; 'markers' = the output carries every shoptet-fixture:* marker of its sources and no other.",
+  "compare": "bytes",
+  "files": {
+    "scripts.footer.min.js": ["src/footer/script.js"],
+    "scripts.header.min.js": ["src/header/script.js"],
+    "styles.footer.min.css": ["src/footer/style.css"],
+    "styles.header.min.css": ["src/header/style.css"]
+  }
+}

@@ -1,0 +1,3 @@
+.header-top::after {
+  content: 'shoptet-fixture:header-style';
+}

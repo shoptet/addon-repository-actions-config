@@ -1,0 +1,9 @@
+{
+  "name": "shoptet-fixture-clean-addon",
+  "version": "1.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "node build.js"
+  }
+}

@@ -1,0 +1,293 @@
+name: Regression suite
+# CI for this repository itself (NOT a reusable partner workflow): runs the build
+# job of default.workflow.yml and the PR gate of checks.workflow.yml for real
+# against the fixture addons in tests/fixtures/. Partners consume both from
+# @main with no staged rollout, so this is what stands between a change and them.
+# Require BOTH "Regression gate" and "Detect relevant changes" in branch
+# protection. Both report on every pull request: the "changes" job decides
+# whether the others have anything to test, from the push paths filter below.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/default.workflow.yml'
+      - '.github/workflows/deploy.workflow.yml'
+      - '.github/workflows/checks.workflow.yml'
+      - '.github/workflows/regression.yml'
+      - 'tests/**'
+      - 'linter_review_tool/**'
+      - 'packages/**'
+      # the review tool resolves the packages' runtime deps through these
+      - 'package.json'
+      - 'yarn.lock'
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-${{ github.event.pull_request.number || github.ref }}
+  # only PR runs are cancelled by newer pushes; every main commit keeps its run
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changes:
+    name: Detect relevant changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      relevant: ${{ steps.detect.outputs.relevant }}
+    steps:
+      - name: Get the merge commit
+        uses: actions/checkout@v6
+        with:
+          # the merge commit of a pull request and its base parent
+          fetch-depth: 2
+          persist-credentials: false
+
+      # Before the decision, and unconditionally: these tests cover what decides
+      # whether the other jobs run, so they cannot live in one of those jobs.
+      - name: Test the gate wiring
+        run: node tests/test-gate-wiring.js
+
+      - name: Decide whether the suite has to run
+        id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+        run: node tests/changes.js "$EVENT"
+
+  # The build job of default.workflow.yml, step for step (tests/lib/gate-drift.js
+  # fails when the two disagree): the shell steps are extracted from its YAML by
+  # build-harness.js, the `uses:` steps are the real actions. The fixture addon
+  # sits at the workspace root, as a partner repository does; this repository is
+  # checked out beside it in suite/.
+  build:
+    name: Build ${{ matrix.id }}
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: clean-npm, fixture: clean, pm: npm }
+          - { id: clean-yarn, fixture: clean, pm: yarn }
+          - { id: clean-pnpm, fixture: clean, pm: pnpm }
+          # pins differ from what an unpinned build would use
+          - { id: pinned-npm, fixture: clean, pm: npm, pin: 'npm@10.9.2' }
+          - { id: pinned-yarn, fixture: clean, pm: yarn, pin: 'yarn@1.22.19' }
+          - { id: pinned-pnpm, fixture: clean, pm: pnpm, pin: 'pnpm@9.15.9' }
+          # real registry install and a real bundler
+          - { id: webpack-yarn, fixture: webpack, pm: yarn }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: suite
+          persist-credentials: false
+
+      - name: Lay out the fixture addon
+        env:
+          FIXTURE: ${{ matrix.fixture }}
+          PM: ${{ matrix.pm }}
+          PIN: ${{ matrix.pin }}
+        run: node suite/tests/build-harness.js materialize "$FIXTURE" "$PM" . --package-manager "$PIN"
+
+      - name: Read the action inputs from the workflow
+        id: wf
+        env:
+          SUFFIX: ${{ matrix.id }}-${{ github.run_attempt }}
+        run: node suite/tests/build-harness.js outputs --artifact-suffix "$SUFFIX"
+
+      - name: Detect package manager
+        id: package-manager
+        run: node suite/tests/build-harness.js step "Detect package manager" . --state "$RUNNER_TEMP/state"
+
+      - name: Setup package manager version
+        run: node suite/tests/build-harness.js step "Setup package manager version" . --state "$RUNNER_TEMP/state"
+
+      - name: Setup project and build
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ steps.wf.outputs.node_version }}
+          cache: ${{ steps.package-manager.outputs.pm }}
+
+      - name: Setup npm version
+        run: node suite/tests/build-harness.js step "Setup npm version" . --state "$RUNNER_TEMP/state"
+
+      - name: Install dependencies and build
+        run: node suite/tests/build-harness.js step "Install dependencies and build" . --state "$RUNNER_TEMP/state"
+
+      - name: Save production artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.wf.outputs.artifact_name }}
+          path: ${{ steps.wf.outputs.artifact_path }}
+          if-no-files-found: ${{ steps.wf.outputs.if_no_files_found }}
+          compression-level: ${{ steps.wf.outputs.compression_level }}
+          retention-days: ${{ steps.wf.outputs.retention_days }}
+
+      - name: Download the artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ steps.wf.outputs.artifact_name }}
+          path: ${{ runner.temp }}/artifact
+
+      - name: Compare the artifact with the repository
+        env:
+          FIXTURE: ${{ matrix.fixture }}
+        run: node suite/tests/build-harness.js verify "$FIXTURE" . "$RUNNER_TEMP/artifact"
+
+      - name: Check the pin was honoured
+        if: matrix.pin
+        env:
+          PIN: ${{ matrix.pin }}
+        run: node suite/tests/build-harness.js check-pin "$PIN" . --state "$RUNNER_TEMP/state"
+
+  # A broken addon must leave nothing for the publishing stage: the build fails,
+  # and even the upload step on its own finds no files. Both steps are expected
+  # to fail, so they continue and the last step asserts that they did.
+  broken-build:
+    name: Broken addon produces no artifact
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: suite
+          persist-credentials: false
+
+      - name: Lay out the broken fixture addon
+        run: node suite/tests/build-harness.js materialize webpack yarn . --overlay webpack-broken
+
+      - name: Read the action inputs from the workflow
+        id: wf
+        env:
+          SUFFIX: broken-${{ github.run_attempt }}
+        run: node suite/tests/build-harness.js outputs --artifact-suffix "$SUFFIX"
+
+      - name: Detect package manager
+        id: package-manager
+        run: node suite/tests/build-harness.js step "Detect package manager" . --state "$RUNNER_TEMP/state"
+
+      - name: Setup package manager version
+        run: node suite/tests/build-harness.js step "Setup package manager version" . --state "$RUNNER_TEMP/state"
+
+      - name: Setup project and build
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ steps.wf.outputs.node_version }}
+          cache: ${{ steps.package-manager.outputs.pm }}
+
+      - name: Setup npm version
+        run: node suite/tests/build-harness.js step "Setup npm version" . --state "$RUNNER_TEMP/state"
+
+      - name: Install dependencies and build
+        id: build
+        continue-on-error: true
+        run: node suite/tests/build-harness.js step "Install dependencies and build" . --state "$RUNNER_TEMP/state"
+
+      - name: Save production artifacts
+        id: upload
+        continue-on-error: true
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.wf.outputs.artifact_name }}
+          path: ${{ steps.wf.outputs.artifact_path }}
+          if-no-files-found: ${{ steps.wf.outputs.if_no_files_found }}
+          compression-level: ${{ steps.wf.outputs.compression_level }}
+          retention-days: ${{ steps.wf.outputs.retention_days }}
+
+      - name: Assert the build failed and nothing was produced
+        env:
+          BUILD: ${{ steps.build.outcome }}
+          UPLOAD: ${{ steps.upload.outcome }}
+          ARTIFACT_PATH: ${{ steps.wf.outputs.artifact_path }}
+        run: |
+          echo "build: $BUILD, upload: $UPLOAD"
+          [ "$BUILD" = "failure" ]
+          [ "$UPLOAD" = "failure" ]
+          [ ! -e "$ARTIFACT_PATH" ]
+          # the failure has to be the missing import, not a broken suite
+          grep -q "does-not-exist" "$RUNNER_TEMP/state/steps.log"
+
+  build-rules:
+    name: Pin rejection and failure cases
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Read the Node version from the workflow
+        id: wf
+        run: node tests/build-harness.js outputs
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ steps.wf.outputs.node_version }}
+
+      - name: Run the suite
+        run: node tests/test-build-regression.js rejected-pins failures
+
+      # also here: a change that drops the step from "changes" is still a
+      # relevant change, so it is this job that notices
+      - name: Test the gate wiring
+        run: node tests/test-gate-wiring.js
+
+  review-gate:
+    name: PR gate
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Read the Node version from the workflow
+        id: wf
+        run: node tests/build-harness.js outputs
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ steps.wf.outputs.review_node_version }}
+
+      - name: Run the suite
+        run: node tests/test-review-gate.js
+
+  gate:
+    name: Regression gate
+    needs: [changes, build, broken-build, build-rules, review-gate]
+    # runs always, so it can never be skipped itself (a skipped required check
+    # counts as passed)
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded, or had nothing to test
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          RELEVANT: ${{ needs.changes.outputs.relevant }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "changes: $CHANGES (relevant: $RELEVANT), results: $RESULTS"
+          [ "$CHANGES" = "success" ]
+          [ "$RELEVANT" = "true" ] || [ "$RELEVANT" = "false" ]
+          [ -n "$RESULTS" ]
+          for result in $RESULTS; do
+            # skipped is acceptable only when there was nothing to test
+            if [ "$result" != "success" ] && ! { [ "$result" = "skipped" ] && [ "$RELEVANT" = "false" ]; }; then
+              exit 1
+            fi
+          done
